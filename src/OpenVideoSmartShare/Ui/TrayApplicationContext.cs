@@ -146,6 +146,8 @@ internal sealed class TrayApplicationContext : ApplicationContext
 
         _exiting = true;
         _tray.Visible = false;
+        // Exiting does not go through FormClosing: save the layout before hiding the window.
+        _mainForm.SaveLayout();
         _mainForm.Hide();
         try
         {

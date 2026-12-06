@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using OpenVideoSmartShare.Infrastructure;
 using OpenVideoSmartShare.Library;
 using OpenVideoSmartShare.Localization;
@@ -75,6 +76,9 @@ internal sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _streamTimer = new() { Interval = 1000 };
     // The TV state (paused, volume) is read every couple of seconds: it also changes from the remote.
     private readonly System.Windows.Forms.Timer _transportTimer = new() { Interval = 2000 };
+    // Applied in OnLoad: setting WindowState on a hidden window is only cached by WinForms, and any
+    // WM_WINDOWPOSCHANGED received while hidden (e.g. while starting in the tray) resets it to Normal.
+    private bool _restoreMaximized;
     private bool _updatingRenderers;
     private bool _stopping;
     private bool _pausing;
@@ -205,11 +209,23 @@ internal sealed class MainForm : Form
 
         if (WindowState == FormWindowState.Minimized)
         {
-            WindowState = FormWindowState.Normal;
+            // SW_RESTORE goes back to maximized if it was minimized from there; WindowState = Normal would not.
+            ShowWindow(Handle, SwRestore);
         }
 
         Activate();
         BringToFront();
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+
+        // Runs right before the window is shown for the first time, so it opens already maximized.
+        if (_restoreMaximized)
+        {
+            WindowState = FormWindowState.Maximized;
+        }
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -1073,10 +1089,7 @@ internal sealed class MainForm : Form
                 Bounds = bounds;
             }
 
-            if (layout.Maximized)
-            {
-                WindowState = FormWindowState.Maximized;
-            }
+            _restoreMaximized = layout.Maximized;
         }
 
         var widths = layout.ColumnWidths;
@@ -1094,8 +1107,18 @@ internal sealed class MainForm : Form
         _list.FillLastColumn();
     }
 
-    private void SaveLayout()
+    /// <summary>
+    /// Saves size, position and list columns. Does nothing while the window is hidden: the layout on
+    /// disk is already right then (saved when the window was hidden, or by the previous session), and
+    /// WindowState may no longer reflect it.
+    /// </summary>
+    public void SaveLayout()
     {
+        if (!Visible)
+        {
+            return;
+        }
+
         var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
         var widths = _list.Columns.Cast<ColumnHeader>().Select(c => c.Width).ToArray();
         _host.Settings.Update(s => s.Window = new Settings.WindowLayout
@@ -1104,12 +1127,45 @@ internal sealed class MainForm : Form
             Top = bounds.Top,
             Width = bounds.Width,
             Height = bounds.Height,
-            Maximized = WindowState == FormWindowState.Maximized,
+            // Minimized from maximized: Windows remembers it would restore to maximized.
+            Maximized = WindowState == FormWindowState.Maximized
+                || (WindowState == FormWindowState.Minimized && RestoresToMaximized()),
             ColumnWidths = widths,
             SortColumn = (int)_list.SortColumn,
             SortDescending = _list.SortDescending,
         }, notify: false);
     }
+
+    private bool RestoresToMaximized()
+    {
+        var placement = new WindowPlacement { Length = Marshal.SizeOf<WindowPlacement>() };
+        return GetWindowPlacement(Handle, ref placement) && (placement.Flags & WpfRestoreToMaximized) != 0;
+    }
+
+    private const int WpfRestoreToMaximized = 0x0002;
+    private const int SwRestore = 9;
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPlacement
+    {
+        public int Length;
+        public int Flags;
+        public int ShowCmd;
+        public Point MinPosition;
+        public Point MaxPosition;
+        public int NormalLeft;
+        public int NormalTop;
+        public int NormalRight;
+        public int NormalBottom;
+    }
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetWindowPlacement(IntPtr hWnd, ref WindowPlacement placement);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool ShowWindow(IntPtr hWnd, int command);
 
     private void PostToUi(Action action)
     {
