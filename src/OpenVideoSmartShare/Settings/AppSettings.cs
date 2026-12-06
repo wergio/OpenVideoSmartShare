@@ -59,6 +59,24 @@ internal sealed class AppSettings
 
     public bool StartWithWindows { get; set; } = true;
 
+    /// <summary>
+    /// Send TVs a forced subtitle when the video has one (settings language, then English, then
+    /// any), so that playback starts with it; otherwise the external subtitle file, if any.
+    /// </summary>
+    public bool PreferForcedSubtitles { get; set; } = true;
+
+    /// <summary>
+    /// When no subtitle is sent, send a blank one to videos with embedded tracks: TVs that
+    /// remember subtitles were on would otherwise turn on an embedded track by themselves.
+    /// </summary>
+    public bool HideEmbeddedSubtitles { get; set; } = true;
+
+    /// <summary>
+    /// Videos with no audio track in the settings language start with full (not forced) subtitles
+    /// in that language, else in English.
+    /// </summary>
+    public bool SubtitlesForForeignAudio { get; set; } = true;
+
     /// <summary>Text size of the main window, in percent of the Windows default (one of <see cref="FontScales"/>).</summary>
     public int FontScale { get; set; } = 100;
 

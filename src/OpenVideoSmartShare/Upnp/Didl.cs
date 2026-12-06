@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text;
 using OpenVideoSmartShare.Library;
+using OpenVideoSmartShare.Localization;
 
 namespace OpenVideoSmartShare.Upnp;
 
@@ -28,8 +29,21 @@ internal static class Didl
     public static string MediaUrl(string baseUrl, VideoItem item) =>
         $"{baseUrl}/media/{item.Id}/{Uri.EscapeDataString(item.FileName)}";
 
-    public static string SubtitleUrl(string baseUrl, VideoItem item) =>
-        $"{baseUrl}/subtitle/{item.Id}.{item.SubtitleExtension}";
+    public static string SubtitleUrl(string baseUrl, VideoItem item, PlaySubtitle subtitle) =>
+        $"{baseUrl}/subtitle/{item.Id}.{subtitle.Extension}";
+
+    /// <summary>The "start with forced subtitles" setting, kept here for every DIDL and subtitle request.</summary>
+    public static bool PreferForcedSubtitles { get; set; } = true;
+
+    /// <summary>The "do not turn on embedded subtitles" setting.</summary>
+    public static bool HideEmbeddedSubtitles { get; set; } = true;
+
+    /// <summary>The "full subtitles when the audio is in another language" setting.</summary>
+    public static bool SubtitlesForForeignAudio { get; set; } = true;
+
+    /// <summary>The subtitle a TV gets for <paramref name="item"/>, chosen by the language set in the settings.</summary>
+    public static PlaySubtitle? SubtitleFor(VideoItem item) =>
+        item.SubtitleFor(ContainerInfoReader.NormalizeLanguage(L.Culture.Name), PreferForcedSubtitles, HideEmbeddedSubtitles, SubtitlesForForeignAudio);
 
     /// <summary>Complete DIDL-Lite document describing a single video.</summary>
     public static string ForItem(VideoItem item, string parentId, string baseUrl)
@@ -69,9 +83,10 @@ internal static class Didl
 
         sb.Append('>').Append(Escape(MediaUrl(baseUrl, item))).Append("</res>");
 
-        if (item.SubtitleExtension is { } ext)
+        if (SubtitleFor(item) is { } subtitle)
         {
-            var subtitleUrl = Escape(SubtitleUrl(baseUrl, item));
+            var ext = subtitle.Extension;
+            var subtitleUrl = Escape(SubtitleUrl(baseUrl, item, subtitle));
             sb.Append("<res protocolInfo=\"http-get:*:").Append(Escape(MediaTypes.GetSubtitleMime(ext)))
               .Append(":*\">").Append(subtitleUrl).Append("</res>");
             sb.Append("<sec:CaptionInfoEx sec:type=\"").Append(Escape(ext)).Append("\">")

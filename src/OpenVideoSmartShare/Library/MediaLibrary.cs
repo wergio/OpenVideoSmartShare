@@ -567,7 +567,7 @@ internal sealed class MediaLibrary : IDisposable
     private sealed class CachedDetails
     {
         /// <summary>Bumped when the way details are read changes, so older cache entries are read again.</summary>
-        public const int CurrentProbeVersion = 4;
+        public const int CurrentProbeVersion = 5;
 
         public int ProbeVersion { get; set; }
 
@@ -605,7 +605,7 @@ internal sealed class MediaLibrary : IDisposable
             Width = details.Width,
             Height = details.Height,
             Bitrate = details.BitsPerSecond,
-            SubtitleTracks = [.. details.EmbeddedSubtitles.Select(s => new CachedSubtitle { Format = s.Format, Language = s.Language, Forced = s.Forced, Name = s.Name })],
+            SubtitleTracks = [.. details.EmbeddedSubtitles.Select(s => new CachedSubtitle { Format = s.Format, Language = s.Language, Forced = s.Forced, Name = s.Name, Text = s.Text })],
             AudioTracks = [.. details.AudioTracks.Select(a => new CachedAudio { Codec = a.Codec, Language = a.Language, Channels = a.Channels })],
             VideoCodec = details.VideoCodec,
             Hdr = details.Hdr,
@@ -615,7 +615,7 @@ internal sealed class MediaLibrary : IDisposable
         public MediaDetails ToDetails() =>
             new(DurationTicks.HasValue ? TimeSpan.FromTicks(DurationTicks.Value) : null, Width, Height, Bitrate)
             {
-                EmbeddedSubtitles = SubtitleTracks?.Select(s => new SubtitleTrack(s.Format, s.Language, s.Forced, s.Name)).ToList() ?? [],
+                EmbeddedSubtitles = SubtitleTracks?.Select(s => new SubtitleTrack(s.Format, s.Language, s.Forced, s.Name) { Text = s.Text }).ToList() ?? [],
                 AudioTracks = AudioTracks?.Select(a => new AudioTrack(a.Codec, a.Language, a.Channels)).ToList() ?? [],
                 VideoCodec = VideoCodec,
                 Hdr = Hdr,
@@ -632,6 +632,9 @@ internal sealed class MediaLibrary : IDisposable
         public bool Forced { get; set; }
 
         public string? Name { get; set; }
+
+        /// <summary>SRT text of a forced text track, sent to TVs as an external subtitle.</summary>
+        public string? Text { get; set; }
     }
 
     private sealed class CachedAudio

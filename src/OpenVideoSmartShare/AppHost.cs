@@ -25,6 +25,9 @@ internal sealed class AppHost : IAsyncDisposable
         Renderers = new RendererRegistry(Ssdp);
         Transport = new AvTransportClient();
 
+        Didl.PreferForcedSubtitles = settings.Read(s => s.PreferForcedSubtitles);
+        Didl.HideEmbeddedSubtitles = settings.Read(s => s.HideEmbeddedSubtitles);
+        Didl.SubtitlesForForeignAudio = settings.Read(s => s.SubtitlesForForeignAudio);
         Library.SnapshotChanged += (_, _) => Server.NotifyContentChanged();
         Renderers.Changed += (_, _) => RegisterRenderersAsDevices();
     }
@@ -133,6 +136,9 @@ internal sealed class AppHost : IAsyncDisposable
                 .ToList();
             s.Language = edited.Language;
             s.StartWithWindows = edited.StartWithWindows;
+            s.PreferForcedSubtitles = edited.PreferForcedSubtitles;
+            s.HideEmbeddedSubtitles = edited.HideEmbeddedSubtitles;
+            s.SubtitlesForForeignAudio = edited.SubtitlesForForeignAudio;
             s.FontScale = edited.FontScale;
             s.DefaultRendererUdn = edited.DefaultRendererUdn;
             s.DefaultRendererName = edited.DefaultRendererName;
@@ -156,6 +162,16 @@ internal sealed class AppHost : IAsyncDisposable
         if (before.Language != edited.Language)
         {
             L.SetLanguage(edited.Language);
+            Server.NotifyContentChanged();
+        }
+
+        if (before.PreferForcedSubtitles != edited.PreferForcedSubtitles || before.HideEmbeddedSubtitles != edited.HideEmbeddedSubtitles
+            || before.SubtitlesForForeignAudio != edited.SubtitlesForForeignAudio)
+        {
+            // The subtitle offered with each video changes.
+            Didl.PreferForcedSubtitles = edited.PreferForcedSubtitles;
+            Didl.HideEmbeddedSubtitles = edited.HideEmbeddedSubtitles;
+            Didl.SubtitlesForForeignAudio = edited.SubtitlesForForeignAudio;
             Server.NotifyContentChanged();
         }
 

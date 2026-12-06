@@ -30,6 +30,7 @@ internal sealed class MediaServer : IAsyncDisposable
     private readonly string _version;
     private readonly PlayHistory? _history;
     private readonly EventSubscriptions _events = new();
+    private readonly EmbeddedSubtitleCache _subtitleTexts = new();
     private readonly Dictionary<string, byte[]> _icons = new(StringComparer.Ordinal);
     private WebApplication? _app;
 
@@ -348,9 +349,16 @@ internal sealed class MediaServer : IAsyncDisposable
         var headers = context.Response.Headers;
         headers["ContentFeatures.DLNA.ORG"] = Didl.VideoFeatures;
         headers["TransferMode.DLNA.ORG"] = RequestedTransferMode(context.Request, "Streaming");
-        if (item.SubtitlePath != null && context.Request.Headers.ContainsKey("getCaptionInfo.sec"))
+        var subtitle = Didl.SubtitleFor(item);
+        if (context.Request.Headers.ContainsKey("getCaptionInfo.sec") && subtitle != null)
         {
-            headers["CaptionInfo.sec"] = Didl.SubtitleUrl(LocalBaseUrl(context), item);
+            headers["CaptionInfo.sec"] = Didl.SubtitleUrl(LocalBaseUrl(context), item, subtitle);
+        }
+
+        if (subtitle?.Track is { } track)
+        {
+            // Extract the track while the TV opens the video: it asks for the subtitle right after.
+            _ = _subtitleTexts.GetAsync(item, track);
         }
 
         // HEAD only checks the file (the TV sends it on SetAVTransportURI): not a stream.
@@ -395,7 +403,7 @@ internal sealed class MediaServer : IAsyncDisposable
         // /subtitle/{id}.{ext}
         var name = path["/subtitle/".Length..];
         var id = name.Split('.')[0];
-        if (!_library.Snapshot.ById.TryGetValue(id, out var item) || item.SubtitlePath == null)
+        if (!_library.Snapshot.ById.TryGetValue(id, out var item) || Didl.SubtitleFor(item) is not { } subtitle)
         {
             context.Response.StatusCode = StatusCodes.Status404NotFound;
             return;
@@ -408,7 +416,25 @@ internal sealed class MediaServer : IAsyncDisposable
         }
 
         context.Response.Headers["TransferMode.DLNA.ORG"] = RequestedTransferMode(context.Request, "Background");
-        await ServeFileAsync(context, item.SubtitlePath, MediaTypes.GetSubtitleMime(item.SubtitleExtension!)).ConfigureAwait(false);
+        var mime = MediaTypes.GetSubtitleMime(subtitle.Extension);
+        if (subtitle.Path != null)
+        {
+            await ServeFileAsync(context, subtitle.Path, mime).ConfigureAwait(false);
+            return;
+        }
+
+        // A track extracted from the video, as UTF-8 SRT; the byte order mark tells TVs the encoding.
+        // A track that cannot be read is sent blank, so the TV still turns on no embedded track.
+        var text = subtitle.Track is { } track
+            ? await _subtitleTexts.GetAsync(item, track).ConfigureAwait(false) ?? VideoItem.BlankSrt
+            : subtitle.Text ?? "";
+        var bytes = Encoding.UTF8.GetPreamble().Concat(Encoding.UTF8.GetBytes(text)).ToArray();
+        context.Response.ContentType = mime;
+        context.Response.ContentLength = bytes.Length;
+        if (!HttpMethods.IsHead(context.Request.Method))
+        {
+            await context.Response.Body.WriteAsync(bytes, context.RequestAborted).ConfigureAwait(false);
+        }
     }
 
     private async Task ServeIconAsync(HttpContext context, string path)

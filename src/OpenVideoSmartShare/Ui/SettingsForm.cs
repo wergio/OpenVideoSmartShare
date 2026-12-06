@@ -33,6 +33,9 @@ internal sealed class SettingsForm : Form
     private readonly Label _textSizeLabel = new() { AutoSize = true };
     private readonly ComboBox _textSize = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
     private readonly CheckBox _startWithWindows = new() { AutoSize = true };
+    private readonly CheckBox _forcedSubtitles = new() { AutoSize = true };
+    private readonly CheckBox _hideEmbeddedSubtitles = new() { AutoSize = true };
+    private readonly CheckBox _foreignAudioSubtitles = new() { AutoSize = true };
     private readonly Label _addressLabel = new() { AutoSize = true };
     private readonly TextBox _address = new() { ReadOnly = true, Width = 360, BorderStyle = BorderStyle.FixedSingle };
     private readonly Label _firewallLabel = new() { AutoSize = true };
@@ -209,6 +212,9 @@ internal sealed class SettingsForm : Form
         grid.Controls.Add(_textSizeLabel);
         grid.Controls.Add(_textSize);
         grid.Controls.Add(Spacer());
+        grid.Controls.Add(_foreignAudioSubtitles);
+        grid.Controls.Add(_forcedSubtitles);
+        grid.Controls.Add(_hideEmbeddedSubtitles);
         grid.Controls.Add(_startWithWindows);
         page.Controls.Add(grid);
         return page;
@@ -282,6 +288,9 @@ internal sealed class SettingsForm : Form
         _languageLabel.Text = L.T("settings.language");
         _textSizeLabel.Text = L.T("settings.textSize");
         _startWithWindows.Text = L.T("settings.startWithWindows");
+        _forcedSubtitles.Text = L.T("settings.forcedSubtitles");
+        _hideEmbeddedSubtitles.Text = L.T("settings.hideEmbeddedSubtitles");
+        _foreignAudioSubtitles.Text = L.T("settings.foreignAudioSubtitles");
         _addressLabel.Text = L.T("settings.serverAddress");
         _firewallLabel.Text = L.T("settings.firewall");
         _firewallButton.Text = L.T("settings.firewallAdd");
@@ -316,6 +325,9 @@ internal sealed class SettingsForm : Form
         _language.SelectedIndex = Math.Max(0, _language.Items.Cast<LanguageChoice>().ToList().FindIndex(l => l.Code == _edited.Language));
         ReloadTextSizes(AppSettings.NormalizeFontScale(_edited.FontScale));
         _startWithWindows.Checked = _edited.StartWithWindows;
+        _forcedSubtitles.Checked = _edited.PreferForcedSubtitles;
+        _hideEmbeddedSubtitles.Checked = _edited.HideEmbeddedSubtitles;
+        _foreignAudioSubtitles.Checked = _edited.SubtitlesForForeignAudio;
         _address.Text = _host.Server.IsRunning
             ? $"{_host.Server.BaseUrlFor(null)}/description.xml"
             : _host.Server.LastError ?? "-";
@@ -346,15 +358,21 @@ internal sealed class SettingsForm : Form
     private bool HasChanges()
     {
         var saved = _host.Settings.Snapshot();
-        return ChangeKey(saved, saved.ServerName, saved.Language, AppSettings.NormalizeFontScale(saved.FontScale), saved.StartWithWindows)
-               != ChangeKey(_edited, _name.Text.Trim(), (_language.SelectedItem as LanguageChoice)?.Code ?? L.AutoLanguage, SelectedFontScale(), _startWithWindows.Checked);
+        return ChangeKey(saved, saved.ServerName, saved.Language, AppSettings.NormalizeFontScale(saved.FontScale), saved.StartWithWindows,
+                   saved.PreferForcedSubtitles, saved.HideEmbeddedSubtitles, saved.SubtitlesForForeignAudio)
+               != ChangeKey(_edited, _name.Text.Trim(), (_language.SelectedItem as LanguageChoice)?.Code ?? L.AutoLanguage, SelectedFontScale(),
+                   _startWithWindows.Checked, _forcedSubtitles.Checked, _hideEmbeddedSubtitles.Checked, _foreignAudioSubtitles.Checked);
     }
 
-    private static string ChangeKey(AppSettings s, string name, string language, int fontScale, bool startWithWindows) => string.Join("\n",
+    private static string ChangeKey(AppSettings s, string name, string language, int fontScale, bool startWithWindows, bool forcedSubtitles,
+        bool hideEmbeddedSubtitles, bool foreignAudioSubtitles) => string.Join("\n",
         name,
         language,
         fontScale,
         startWithWindows,
+        forcedSubtitles,
+        hideEmbeddedSubtitles,
+        foreignAudioSubtitles,
         s.DefaultRendererUdn,
         string.Join("|", s.SharedFolders.Select(f => $"{f.Path}*{f.IncludeSubfolders}")),
         string.Join("|", s.Devices.Select(d => $"{d.Key}*{d.Allowed}").Order(StringComparer.Ordinal)));
@@ -695,6 +713,9 @@ internal sealed class SettingsForm : Form
         _edited.ServerName = name;
         _edited.Language = (_language.SelectedItem as LanguageChoice)?.Code ?? L.AutoLanguage;
         _edited.StartWithWindows = _startWithWindows.Checked;
+        _edited.PreferForcedSubtitles = _forcedSubtitles.Checked;
+        _edited.HideEmbeddedSubtitles = _hideEmbeddedSubtitles.Checked;
+        _edited.SubtitlesForForeignAudio = _foreignAudioSubtitles.Checked;
         _edited.FontScale = SelectedFontScale();
         _host.ApplySettings(_edited);
         ApplyTexts();

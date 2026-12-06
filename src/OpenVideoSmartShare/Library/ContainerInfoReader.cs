@@ -44,6 +44,15 @@ internal sealed record SubtitleTrack(string Format, string? Language, bool Force
 {
     /// <summary>True for a subtitle file next to the video.</summary>
     public bool External { get; init; }
+
+    /// <summary>
+    /// The track as an SRT document, for forced text tracks inside the file (which can be sent to
+    /// TVs as an external subtitle); null for other tracks or when it could not be extracted.
+    /// </summary>
+    public string? Text { get; init; }
+
+    /// <summary>Forced by its flag or by its name ("Sub Italian Forced", "Forzati"), as many files only say it there.</summary>
+    public bool IsForced => Forced || (Name != null && ContainerInfoReader.ForcedName.IsMatch(Name));
 }
 
 /// <summary>
@@ -95,6 +104,41 @@ internal static class ContainerInfoReader
         return ContainerInfo.Empty;
     }
 
+    /// <summary>
+    /// A text subtitle track inside a Matroska file (index in <see cref="ContainerInfo.SubtitleTracks"/>)
+    /// as an SRT document; null when the file is not Matroska or the track cannot be read.
+    /// </summary>
+    public static string? ReadSubtitleText(string path, int index)
+    {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+                bufferSize: 64 * 1024, FileOptions.RandomAccess);
+            return ReadSubtitleText(stream, index);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException
+                                       or InvalidDataException or IndexOutOfRangeException or OverflowException)
+        {
+            Log.Warn($"Cannot read subtitle track {index} of {path}", ex);
+            return null;
+        }
+    }
+
+    internal static string? ReadSubtitleText(Stream stream, int index)
+    {
+        var head = ReadAt(stream, 0, HeadBytes);
+        if (head.Length < 4 || BinaryPrimitives.ReadUInt32BigEndian(head) != Matroska.EbmlId)
+        {
+            return null;
+        }
+
+        var tracks = Matroska.Read(stream, head, (i, _) => i == index).SubtitleTracks;
+        return index < tracks.Count ? tracks[index].Text : null;
+    }
+
+    /// <summary>Formats of the subtitle tracks inside Matroska files that <see cref="ReadSubtitleText(string, int)"/> can extract.</summary>
+    internal static bool IsTextFormat(string format) => format is "SRT" or "ASS" or "SSA";
+
     /// <summary>Frames per second from a frame duration; common NTSC rates are snapped (23.976, 29.97...).</summary>
     internal static double FrameRateFromDuration(double frameSeconds)
     {
@@ -136,7 +180,7 @@ internal static class ContainerInfoReader
         var forced = false;
         foreach (var tag in tags)
         {
-            if (tag.Equals("forced", StringComparison.OrdinalIgnoreCase) || tag.Equals("forzati", StringComparison.OrdinalIgnoreCase))
+            if (ForcedName.IsMatch(tag))
             {
                 forced = true;
             }
@@ -155,7 +199,7 @@ internal static class ContainerInfoReader
         if (tag.Length is 2 or 3)
         {
             var code = NormalizeLanguage(tag);
-            return code != null && (LanguageNames.Value.ContainsKey(code) || BibliographicCodes.Contains(code)) ? code : null;
+            return code != null && (LanguageNames.Value.ContainsKey(code) || BibliographicCodes.ContainsKey(code)) ? code : null;
         }
 
         return LanguageNames.Value.TryGetValue(tag, out var named) ? named : null;
@@ -191,8 +235,21 @@ internal static class ContainerInfoReader
     };
 
     /// <summary>ISO 639-2/B codes, which .NET does not list (it uses the /T forms: deu, fra...).</summary>
-    private static readonly HashSet<string> BibliographicCodes =
-        ["alb", "arm", "baq", "bur", "chi", "cze", "dut", "fre", "geo", "ger", "gre", "ice", "mac", "mao", "may", "per", "rum", "slo", "tib", "wel"];
+    private static readonly Dictionary<string, string> BibliographicCodes = new()
+    {
+        ["alb"] = "sqi", ["arm"] = "hye", ["baq"] = "eus", ["bur"] = "mya", ["chi"] = "zho", ["cze"] = "ces", ["dut"] = "nld",
+        ["fre"] = "fra", ["geo"] = "kat", ["ger"] = "deu", ["gre"] = "ell", ["ice"] = "isl", ["mac"] = "mkd", ["mao"] = "mri",
+        ["may"] = "msa", ["per"] = "fas", ["rum"] = "ron", ["slo"] = "slk", ["tib"] = "bod", ["wel"] = "cym",
+    };
+
+    /// <summary>Words that mark a subtitle as forced in a track name or a file name tag.</summary>
+    internal static readonly System.Text.RegularExpressions.Regex ForcedName = new(
+        @"\b(forced|forzat[io]|forzados?|forc[ée]s?|erzwungen)\b",
+        System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant);
+
+    /// <summary>True when two ISO 639-2 codes name the same language ("ger" and "deu").</summary>
+    internal static bool SameLanguage(string? a, string? b) =>
+        a != null && b != null && string.Equals(BibliographicCodes.GetValueOrDefault(a, a), BibliographicCodes.GetValueOrDefault(b, b), StringComparison.Ordinal);
 
     /// <summary>Neutral language names (English and native, first word) and codes to their ISO 639-2 code.</summary>
     private static readonly Lazy<Dictionary<string, string>> LanguageNames = new(() =>
@@ -302,9 +359,36 @@ internal static class ContainerInfoReader
         private const ulong VideoTrackType = 0x01;
         private const ulong AudioTrackType = 0x02;
         private const uint ClusterId = 0x1F43B675;
+        private const uint InfoId = 0x1549A966;
+        private const uint TimestampScaleId = 0x2AD7B1;
+        private const uint CuesId = 0x1C53BB6B;
+        private const uint CuePointId = 0xBB;
+        private const uint CueTimeId = 0xB3;
+        private const uint CueTrackPositionsId = 0xB7;
+        private const uint CueTrackId = 0xF7;
+        private const uint CueClusterPositionId = 0xF1;
+        private const uint CueRelativePositionId = 0xF0;
+        private const uint CueDurationId = 0xB2;
+        private const uint SimpleBlockId = 0xA3;
+        private const uint BlockGroupId = 0xA0;
+        private const uint BlockId = 0xA1;
+        private const uint BlockDurationId = 0x9B;
+        private const uint TrackNumberId = 0xD7;
+        private const uint ContentEncodingsId = 0x6D80;
+        private const uint ContentEncodingId = 0x6240;
+        private const uint ContentEncodingTypeId = 0x5033;
+        private const uint ContentCompressionId = 0x5034;
+        private const uint ContentCompAlgoId = 0x4254;
+        private const uint ContentCompSettingsId = 0x4255;
         private const ulong SubtitleTrackType = 0x11;
 
-        public static ContainerInfo Read(Stream stream, byte[] head)
+        public static ContainerInfo Read(Stream stream, byte[] head) => Read(stream, head, (_, track) => track.IsForced);
+
+        /// <summary>
+        /// Reads the tracks; the text subtitle tracks <paramref name="extract"/> selects (by index in
+        /// the subtitle list) get their <see cref="SubtitleTrack.Text"/>.
+        /// </summary>
+        public static ContainerInfo Read(Stream stream, byte[] head, Func<int, SubtitleTrack, bool> extract)
         {
             var position = 0L;
             if (!TryHeader(head, position, out var id, out var size, out var headerLength) || id != EbmlId)
@@ -319,22 +403,32 @@ internal static class ContainerInfoReader
             }
 
             var segmentData = position + headerLength;
+            byte[]? tracks = null;
             long? tracksPosition = null;
+            long? cuesPosition = null;
+            long timestampScale = 1_000_000;
             position = segmentData;
             while (TryHeader(head, position, out id, out size, out headerLength))
             {
                 var data = position + headerLength;
-                if (id == TracksId)
+                if (id == TracksId && tracks == null)
                 {
-                    var body = data + size <= head.Length
+                    tracks = data + size <= head.Length
                         ? head[(int)data..(int)(data + size)]
                         : ReadAt(stream, data, (int)Math.Min(size, MaxIndexBytes));
-                    return ParseTracks(body);
                 }
-
-                if (id == SeekHeadId && data + size <= head.Length)
+                else if (id == InfoId && data + size <= head.Length)
                 {
-                    tracksPosition ??= FindSeek(head, data, data + size, TracksId) is { } relative ? segmentData + relative : null;
+                    timestampScale = ParseTimestampScale(head, data, data + size);
+                }
+                else if (id == SeekHeadId && data + size <= head.Length)
+                {
+                    tracksPosition ??= FindSeek(head, data, data + size, TracksId) is { } tracksRelative ? segmentData + tracksRelative : null;
+                    cuesPosition ??= FindSeek(head, data, data + size, CuesId) is { } cuesRelative ? segmentData + cuesRelative : null;
+                }
+                else if (id == CuesId)
+                {
+                    cuesPosition ??= position;
                 }
 
                 if (id == ClusterId || size == long.MaxValue)
@@ -346,17 +440,277 @@ internal static class ContainerInfoReader
             }
 
             // Tracks stored after the clusters: follow the SeekHead pointer.
-            if (tracksPosition is { } at)
+            if (tracks == null && tracksPosition is { } at)
             {
                 var header = ReadAt(stream, at, 12);
                 if (TryHeader(header, 0, out id, out size, out headerLength) && id == TracksId)
                 {
-                    return ParseTracks(ReadAt(stream, at + headerLength, (int)Math.Min(size, MaxIndexBytes)));
+                    tracks = ReadAt(stream, at + headerLength, (int)Math.Min(size, MaxIndexBytes));
                 }
             }
 
-            return ContainerInfo.Empty;
+            if (tracks == null)
+            {
+                return ContainerInfo.Empty;
+            }
+
+            var textTracks = new List<TextTrack>();
+            var info = ParseTracks(tracks, textTracks);
+            var wanted = textTracks.Where(t => extract(t.Index, info.SubtitleTracks[t.Index])).ToList();
+            if (wanted.Count > 0 && cuesPosition is { } cues)
+            {
+                info = info with { SubtitleTracks = WithText(stream, segmentData, cues, timestampScale, info.SubtitleTracks, wanted) };
+            }
+
+            return info;
         }
+
+        private static long ParseTimestampScale(byte[] data, long start, long end)
+        {
+            var position = start;
+            while (position < end && TryHeader(data, position, out var id, out var size, out var headerLength))
+            {
+                if (id == TimestampScaleId)
+                {
+                    var length = (int)Math.Min(size, Math.Max(0, data.Length - position - headerLength));
+                    var scale = (long)ReadUnsigned(data.AsSpan((int)(position + headerLength), length));
+                    return scale > 0 ? scale : 1_000_000;
+                }
+
+                position += headerLength + size;
+            }
+
+            return 1_000_000;
+        }
+
+        /// <summary>A text subtitle track that can be extracted: its place in the subtitle list and how its blocks are stored.</summary>
+        private sealed record TextTrack(int Index, ulong Number, bool Ass, int Compression, byte[] StrippedHeader);
+
+        private const int NoCompression = -1;
+        private const int ZlibCompression = 0;
+        private const int HeaderStripping = 3;
+        private const int MaxSubtitleBlocks = 5000;
+
+        /// <summary>
+        /// Reads the blocks of text tracks through the Cues (mkvmerge indexes every subtitle block
+        /// with its position in the cluster, so small reads are enough) and stores each track as an
+        /// SRT document. Tracks without such cues are left without text.
+        /// </summary>
+        private static IReadOnlyList<SubtitleTrack> WithText(Stream stream, long segmentData, long cuesPosition, long timestampScale,
+            IReadOnlyList<SubtitleTrack> subtitles, List<TextTrack> textTracks)
+        {
+            var header = ReadAt(stream, cuesPosition, 12);
+            if (!TryHeader(header, 0, out var id, out var size, out var headerLength) || id != CuesId || size > MaxIndexBytes)
+            {
+                return subtitles;
+            }
+
+            var cues = ReadAt(stream, cuesPosition + headerLength, (int)size);
+            var wanted = textTracks.ToDictionary(t => t.Number);
+            var entries = new Dictionary<ulong, List<(long Time, long Cluster, long Relative, long Duration)>>();
+            var position = 0L;
+            while (TryHeader(cues, position, out id, out size, out headerLength))
+            {
+                var body = position + headerLength;
+                if (id == CuePointId)
+                {
+                    long time = 0;
+                    var inner = body;
+                    while (inner < body + size && TryHeader(cues, inner, out var childId, out var childSize, out var childHeader))
+                    {
+                        var start = inner + childHeader;
+                        if (childId == CueTimeId)
+                        {
+                            time = (long)ReadUnsigned(Slice(cues, start, childSize));
+                        }
+                        else if (childId == CueTrackPositionsId)
+                        {
+                            ulong track = 0;
+                            long cluster = -1, relative = -1, duration = 0;
+                            var field = start;
+                            while (field < start + childSize && TryHeader(cues, field, out var fieldId, out var fieldSize, out var fieldHeader))
+                            {
+                                var value = (long)ReadUnsigned(Slice(cues, field + fieldHeader, fieldSize));
+                                switch (fieldId)
+                                {
+                                    case CueTrackId: track = (ulong)value; break;
+                                    case CueClusterPositionId: cluster = value; break;
+                                    case CueRelativePositionId: relative = value; break;
+                                    case CueDurationId: duration = value; break;
+                                }
+
+                                field += fieldHeader + fieldSize;
+                            }
+
+                            if (wanted.ContainsKey(track) && cluster >= 0 && relative >= 0)
+                            {
+                                if (!entries.TryGetValue(track, out var list))
+                                {
+                                    entries[track] = list = [];
+                                }
+
+                                list.Add((time, cluster, relative, duration));
+                            }
+                        }
+
+                        inner += childHeader + childSize;
+                    }
+                }
+
+                position = body + size;
+            }
+
+            var result = subtitles.ToList();
+            foreach (var (number, list) in entries)
+            {
+                var track = wanted[number];
+                if (list.Count > MaxSubtitleBlocks)
+                {
+                    continue;
+                }
+
+                var cuesText = new List<(long Start, long End, string Text)>();
+                var clusterHeaders = new Dictionary<long, int>();
+                foreach (var (time, cluster, relative, cueDuration) in list.DistinctBy(e => (e.Cluster, e.Relative)))
+                {
+                    var clusterStart = segmentData + cluster;
+                    if (!clusterHeaders.TryGetValue(cluster, out var clusterHeader))
+                    {
+                        var bytes = ReadAt(stream, clusterStart, 12);
+                        clusterHeader = TryHeader(bytes, 0, out var clusterId, out _, out var length) && clusterId == ClusterId ? length : 0;
+                        clusterHeaders[cluster] = clusterHeader;
+                    }
+
+                    if (clusterHeader == 0 || ReadBlock(stream, clusterStart + clusterHeader + relative, track) is not { } block)
+                    {
+                        continue;
+                    }
+
+                    var duration = block.Duration > 0 ? block.Duration : cueDuration > 0 ? cueDuration : 0;
+                    var startMs = time * timestampScale / 1_000_000;
+                    var endMs = duration > 0 ? (time + duration) * timestampScale / 1_000_000 : startMs + 2000;
+                    if (block.Text.Length > 0)
+                    {
+                        cuesText.Add((startMs, endMs, block.Text));
+                    }
+                }
+
+                if (cuesText.Count > 0)
+                {
+                    result[track.Index] = result[track.Index] with { Text = ToSrt(cuesText) };
+                }
+            }
+
+            return result;
+        }
+
+        private static ReadOnlySpan<byte> Slice(byte[] data, long start, long size) =>
+            data.AsSpan((int)Math.Min(start, data.Length), (int)Math.Max(0, Math.Min(size, data.Length - start)));
+
+        /// <summary>Text and duration of the SimpleBlock or BlockGroup at <paramref name="position"/>, when it belongs to the track.</summary>
+        private static (string Text, long Duration)? ReadBlock(Stream stream, long position, TextTrack track)
+        {
+            var header = ReadAt(stream, position, 12);
+            if (!TryHeader(header, 0, out var id, out var size, out var headerLength) || id is not (SimpleBlockId or BlockGroupId) || size > 1024 * 1024)
+            {
+                return null;
+            }
+
+            var element = ReadAt(stream, position + headerLength, (int)size);
+            byte[]? block = null;
+            long duration = 0;
+            if (id == SimpleBlockId)
+            {
+                block = element;
+            }
+            else
+            {
+                var inner = 0L;
+                while (TryHeader(element, inner, out var childId, out var childSize, out var childHeader))
+                {
+                    var start = inner + childHeader;
+                    if (childId == BlockId)
+                    {
+                        block = Slice(element, start, childSize).ToArray();
+                    }
+                    else if (childId == BlockDurationId)
+                    {
+                        duration = (long)ReadUnsigned(Slice(element, start, childSize));
+                    }
+
+                    inner = start + childSize;
+                }
+            }
+
+            // Block: track number (EBML variable-size integer), relative timestamp (2), flags (1), data.
+            if (block == null || block.Length < 4)
+            {
+                return null;
+            }
+
+            var numberLength = VintLength(block[0]);
+            if (numberLength == 0 || block.Length < numberLength + 3)
+            {
+                return null;
+            }
+
+            ulong number = (ulong)(block[0] & (0xFF >> numberLength));
+            for (var i = 1; i < numberLength; i++)
+            {
+                number = (number << 8) | block[i];
+            }
+
+            if (number != track.Number || (block[numberLength + 2] & 0x06) != 0)
+            {
+                // Another track, or laced frames (never used for text subtitles).
+                return null;
+            }
+
+            var data = block.AsSpan(numberLength + 3).ToArray();
+            if (track.Compression == HeaderStripping)
+            {
+                data = [.. track.StrippedHeader, .. data];
+            }
+            else if (track.Compression == ZlibCompression)
+            {
+                using var input = new System.IO.Compression.ZLibStream(new MemoryStream(data), System.IO.Compression.CompressionMode.Decompress);
+                using var output = new MemoryStream();
+                input.CopyTo(output);
+                data = output.ToArray();
+            }
+
+            var text = Encoding.UTF8.GetString(data).TrimEnd('\0').Trim();
+            return (track.Ass ? AssDialogueText(text) : text.Replace("\r\n", "\n"), duration);
+        }
+
+        /// <summary>
+        /// Text of a Matroska ASS/SSA block ("ReadOrder,Layer,Style,Name,MarginL,MarginR,MarginV,Effect,Text")
+        /// without override tags.
+        /// </summary>
+        internal static string AssDialogueText(string block)
+        {
+            var fields = block.Split(',', 9);
+            var text = fields.Length == 9 ? fields[8] : block;
+            text = System.Text.RegularExpressions.Regex.Replace(text, @"\{[^}]*\}", "");
+            return text.Replace("\\N", "\n").Replace("\\n", "\n").Replace("\\h", " ").Trim();
+        }
+
+        internal static string ToSrt(IEnumerable<(long Start, long End, string Text)> cues)
+        {
+            var sb = new StringBuilder();
+            var index = 1;
+            foreach (var (start, end, text) in cues.OrderBy(c => c.Start))
+            {
+                sb.Append(index++).Append('\n')
+                  .Append(SrtTime(start)).Append(" --> ").Append(SrtTime(Math.Max(end, start))).Append('\n')
+                  .Append(text).Append("\n\n");
+            }
+
+            return sb.ToString();
+        }
+
+        private static string SrtTime(long ms) => string.Create(CultureInfo.InvariantCulture,
+            $"{ms / 3_600_000:00}:{ms / 60_000 % 60:00}:{ms / 1000 % 60:00},{ms % 1000:000}");
 
         private static long? FindSeek(byte[] data, long start, long end, uint wanted)
         {
@@ -396,7 +750,7 @@ internal static class ContainerInfoReader
             return null;
         }
 
-        private static ContainerInfo ParseTracks(byte[] data)
+        private static ContainerInfo ParseTracks(byte[] data, List<TextTrack> textTracks)
         {
             var subtitles = new List<SubtitleTrack>();
             var audio = new List<AudioTrack>();
@@ -418,6 +772,9 @@ internal static class ContainerInfoReader
                     var forced = false;
                     var channels = 0;
                     ulong defaultDuration = 0;
+                    ulong number = 0;
+                    var compression = NoCompression;
+                    byte[] strippedHeader = [];
                     var dolbyVision = false;
                     byte[] codecPrivate = [];
                     VideoElement video = default;
@@ -439,6 +796,8 @@ internal static class ContainerInfoReader
                             case VideoId: video = ParseVideo(data, start, start + childSize); break;
                             case AudioId: channels = ParseChannels(data, start, start + childSize); break;
                             case BlockAdditionMappingId: dolbyVision |= IsDolbyVisionMapping(data, start, start + childSize); break;
+                            case TrackNumberId: number = ReadUnsigned(value); break;
+                            case ContentEncodingsId: (compression, strippedHeader) = ParseCompression(data, start, start + childSize); break;
                         }
 
                         inner += childHeader + childSize;
@@ -448,7 +807,19 @@ internal static class ContainerInfoReader
                     var trackLanguage = NormalizeLanguage(languageBcp47 ?? language ?? "eng");
                     if (type == SubtitleTrackType)
                     {
-                        subtitles.Add(new SubtitleTrack(CodecName(codec), trackLanguage, forced, string.IsNullOrEmpty(name) ? null : name));
+                        var track = new SubtitleTrack(CodecName(codec), trackLanguage, forced, string.IsNullOrEmpty(name) ? null : name);
+                        var textCodec = codec.ToUpperInvariant() switch
+                        {
+                            "S_TEXT/UTF8" or "S_TEXT/ASCII" => (bool?)false,
+                            "S_TEXT/ASS" or "S_TEXT/SSA" or "S_ASS" or "S_SSA" => true,
+                            _ => null,
+                        };
+                        if (textCodec is { } ass && number > 0 && compression is NoCompression or ZlibCompression or HeaderStripping)
+                        {
+                            textTracks.Add(new TextTrack(subtitles.Count, number, ass, compression, strippedHeader));
+                        }
+
+                        subtitles.Add(track);
                     }
                     else if (type == AudioTrackType)
                     {
@@ -473,6 +844,61 @@ internal static class ContainerInfoReader
                 Hdr = hdr,
                 FrameRate = frameRate,
             };
+        }
+
+        /// <summary>
+        /// Compression of a track's blocks from ContentEncodings: <see cref="NoCompression"/>, zlib,
+        /// header stripping (with the stripped bytes) or another value that cannot be read here
+        /// (encryption, bzlib, lzo).
+        /// </summary>
+        private static (int Algorithm, byte[] Settings) ParseCompression(byte[] data, long start, long end)
+        {
+            var result = (NoCompression, Array.Empty<byte>());
+            var position = start;
+            while (position < end && TryHeader(data, position, out var id, out var size, out var headerLength))
+            {
+                if (id == ContentEncodingId)
+                {
+                    var inner = position + headerLength;
+                    while (inner < position + headerLength + size && TryHeader(data, inner, out var childId, out var childSize, out var childHeader))
+                    {
+                        var body = inner + childHeader;
+                        if (childId == ContentEncodingTypeId && ReadUnsigned(Slice(data, body, childSize)) != 0)
+                        {
+                            return (int.MaxValue, []);
+                        }
+
+                        if (childId == ContentCompressionId)
+                        {
+                            // ContentCompAlgo defaults to zlib.
+                            var algorithm = ZlibCompression;
+                            byte[] settings = [];
+                            var field = body;
+                            while (field < body + childSize && TryHeader(data, field, out var fieldId, out var fieldSize, out var fieldHeader))
+                            {
+                                if (fieldId == ContentCompAlgoId)
+                                {
+                                    algorithm = (int)Math.Min(ReadUnsigned(Slice(data, field + fieldHeader, fieldSize)), int.MaxValue);
+                                }
+                                else if (fieldId == ContentCompSettingsId)
+                                {
+                                    settings = Slice(data, field + fieldHeader, fieldSize).ToArray();
+                                }
+
+                                field += fieldHeader + fieldSize;
+                            }
+
+                            result = (algorithm, settings);
+                        }
+
+                        inner = body + childSize;
+                    }
+                }
+
+                position += headerLength + size;
+            }
+
+            return result;
         }
 
         /// <summary>A BlockAdditionMapping of type dvcC/dvvC/dvwC carries a Dolby Vision configuration.</summary>
