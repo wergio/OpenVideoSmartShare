@@ -3,7 +3,10 @@ using OpenVideoSmartShare.Localization;
 
 namespace OpenVideoSmartShare.Ui;
 
-/// <summary>Columns of the video list, in display order.</summary>
+/// <summary>
+/// Columns of the video list. The values index the saved layout arrays: new columns go at the
+/// end, and their place on screen comes from <see cref="VideoListView.DefaultOrder"/>.
+/// </summary>
 internal enum VideoColumn
 {
     Title,
@@ -13,21 +16,38 @@ internal enum VideoColumn
     Resolution,
     Date,
     Folder,
+    Audio,
+    Format,
+    LastPlayed,
 }
 
 /// <summary>
 /// Flicker-free details list of <see cref="VideoItem"/> rows with column sorting. Columns can be
 /// dragged to another position, and hidden or shown from the header's right-click menu (all but
 /// the title). A hidden column keeps its place with no width, so that rows keep one cell per column.
+/// Resting the mouse on a subtitles cell for a second shows the list of subtitle tracks.
 /// </summary>
 internal sealed class VideoListView : ListView
 {
     private const int WmContextMenu = 0x007B;
     private const int LvmGetHeader = 0x101F;
 
+    /// <summary>Order of the columns on screen until the user moves them.</summary>
+    internal static readonly VideoColumn[] DefaultOrder =
+    [
+        VideoColumn.Title, VideoColumn.Duration, VideoColumn.Audio, VideoColumn.Subtitles,
+        VideoColumn.Size, VideoColumn.Resolution, VideoColumn.Format, VideoColumn.Date, VideoColumn.LastPlayed,
+        VideoColumn.Folder,
+    ];
+
     private readonly Dictionary<string, ListViewItem> _rows = new(StringComparer.Ordinal);
     // Hidden columns, with the width they get back when shown again.
     private readonly Dictionary<VideoColumn, int> _hiddenWidths = [];
+    // Our own tooltip: the list's item tips cannot tell one cell from another.
+    private readonly ToolTip _hoverTip = new() { OwnerDraw = true, UseAnimation = false, UseFading = false };
+    private readonly System.Windows.Forms.Timer _hoverTimer = new() { Interval = 1000 };
+    private (ListViewItem Row, bool OnSubtitles)? _hoverTarget;
+    private string? _hoverText;
 
     public VideoListView()
     {
@@ -36,12 +56,13 @@ internal sealed class VideoListView : ListView
         MultiSelect = false;
         HideSelection = false;
         DoubleBuffered = true;
-        ShowItemToolTips = true;
         AllowColumnReorder = true;
         foreach (var _ in Enum.GetValues<VideoColumn>())
         {
             Columns.Add("");
         }
+
+        ApplyOrder(DefaultOrder.Select(c => (int)c).ToList());
 
         ColumnClick += (_, e) => SortBy((VideoColumn)e.Column, toggle: true);
         ColumnWidthChanging += (_, e) =>
@@ -60,6 +81,22 @@ internal sealed class VideoListView : ListView
             BeginInvoke(() => RefillAfterLastChange(last));
         };
         this.KeepLastColumnFilled();
+
+        _hoverTimer.Tick += (_, _) => ShowHoverTip();
+        _hoverTip.Popup += (_, e) =>
+        {
+            var padding = LogicalToDeviceUnits(4);
+            var size = TextRenderer.MeasureText(_hoverText ?? "", Font, Size.Empty, TextFormatFlags.NoPrefix);
+            e.ToolTipSize = new Size(size.Width + padding * 2 + 2, size.Height + padding * 2);
+        };
+        _hoverTip.Draw += (_, e) =>
+        {
+            var padding = LogicalToDeviceUnits(4);
+            e.DrawBackground();
+            e.DrawBorder();
+            var bounds = Rectangle.Inflate(e.Bounds, -padding, -padding);
+            TextRenderer.DrawText(e.Graphics, e.ToolTipText, Font, bounds, SystemColors.InfoText, TextFormatFlags.NoPrefix | TextFormatFlags.Left);
+        };
     }
 
     /// <summary>Right-click menu of the column headers: a check box per column.</summary>
@@ -68,6 +105,10 @@ internal sealed class VideoListView : ListView
     /// <summary>Width of a column that has none to go back to, for the current DPI and text size.</summary>
     [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
     public Func<VideoColumn, int> DefaultColumnWidth { get; set; } = _ => 100;
+
+    /// <summary>When a video was last played (local time), null when never.</summary>
+    [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
+    public Func<VideoItem, DateTime?> LastPlayed { get; set; } = _ => null;
 
     public VideoColumn SortColumn { get; private set; } = VideoColumn.Title;
 
@@ -128,13 +169,19 @@ internal sealed class VideoListView : ListView
             Columns[i].Width = widths != null && i < widths.Length && widths[i] > 20 ? widths[i] : DefaultColumnWidth(column);
         }
 
-        if (order != null && order.Length == Columns.Count && order.Order().SequenceEqual(Enumerable.Range(0, Columns.Count)))
+        // An order saved before some columns existed is shorter: each newer column goes right after
+        // the one it follows in the default order, wherever the user put that one.
+        if (order != null && order.Length <= Columns.Count && order.Order().SequenceEqual(Enumerable.Range(0, order.Length)))
         {
-            // Setting a display index shifts the others: place the columns from the left.
-            foreach (var i in Enumerable.Range(0, Columns.Count).OrderBy(i => order[i]))
+            var sequence = Enumerable.Range(0, order.Length).OrderBy(i => order[i]).ToList();
+            foreach (var added in DefaultOrder.Where(c => (int)c >= order.Length))
             {
-                Columns[i].DisplayIndex = order[i];
+                var at = Array.IndexOf(DefaultOrder, added);
+                var after = at > 0 ? sequence.IndexOf((int)DefaultOrder[at - 1]) : -1;
+                sequence.Insert(after + 1, (int)added);
             }
+
+            ApplyOrder(sequence);
         }
 
         foreach (var i in hidden ?? [])
@@ -147,6 +194,16 @@ internal sealed class VideoListView : ListView
         }
 
         this.FillLastColumn();
+    }
+
+    /// <summary>Puts the columns on screen in <paramref name="sequence"/> order (column indices, left to right).</summary>
+    private void ApplyOrder(IReadOnlyList<int> sequence)
+    {
+        // Setting a display index shifts the others: place the columns from the left.
+        for (var position = 0; position < sequence.Count; position++)
+        {
+            Columns[sequence[position]].DisplayIndex = position;
+        }
     }
 
     /// <summary>Multiplies the column widths, hidden ones included, by <paramref name="ratio"/>.</summary>
@@ -184,10 +241,94 @@ internal sealed class VideoListView : ListView
         if (disposing)
         {
             HeaderMenu.Dispose();
+            _hoverTimer.Dispose();
+            _hoverTip.Dispose();
         }
 
         base.Dispose(disposing);
     }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        var hit = HitTest(e.Location);
+        (ListViewItem, bool)? target = hit.Item == null
+            ? null
+            : (hit.Item, hit.SubItem != null && hit.Item.SubItems.IndexOf(hit.SubItem) == (int)VideoColumn.Subtitles);
+        if (Nullable.Equals(target, _hoverTarget))
+        {
+            return;
+        }
+
+        HideHoverTip();
+        _hoverTarget = target;
+        if (target is not var (row, onSubtitles) || row.Tag is not VideoItem item)
+        {
+            return;
+        }
+
+        _hoverText = onSubtitles ? SubtitleDetails(item) : "";
+        if (_hoverText.Length > 0)
+        {
+            _hoverTimer.Start();
+        }
+    }
+
+    protected override void OnMouseLeave(EventArgs e)
+    {
+        base.OnMouseLeave(e);
+        HideHoverTip();
+        _hoverTarget = null;
+    }
+
+    protected override void OnMouseDown(MouseEventArgs e)
+    {
+        HideHoverTip();
+        base.OnMouseDown(e);
+    }
+
+    protected override void OnMouseWheel(MouseEventArgs e)
+    {
+        // The rows move under the mouse: wait for the next move to pick the new one.
+        HideHoverTip();
+        _hoverTarget = null;
+        base.OnMouseWheel(e);
+    }
+
+    private void ShowHoverTip()
+    {
+        _hoverTimer.Stop();
+        if (string.IsNullOrEmpty(_hoverText) || !IsHandleCreated)
+        {
+            return;
+        }
+
+        var at = PointToClient(Cursor.Position);
+        _hoverTip.Show(_hoverText, this, at.X, at.Y + Cursor.Size.Height * 2 / 3, 30_000);
+    }
+
+    private void HideHoverTip()
+    {
+        _hoverTimer.Stop();
+        if (IsHandleCreated)
+        {
+            _hoverTip.Hide(this);
+        }
+    }
+
+    /// <summary>One line per subtitle (files first): "ITA SRT (esterno)", "ENG PGS – SDH (forzato)".</summary>
+    internal static string SubtitleDetails(VideoItem item) => string.Join("\n", item.AllSubtitles.Select(track =>
+    {
+        var text = JoinWords(track.Language?.ToUpperInvariant(), track.Format);
+        if (!string.IsNullOrEmpty(track.Name))
+        {
+            text += " – " + track.Name;
+        }
+
+        var flags = new[] { track.External ? L.T("subtitle.external") : null, track.Forced ? L.T("subtitle.forced") : null }
+            .Where(f => f != null).ToList();
+        return flags.Count > 0 ? $"{text} ({string.Join(", ", flags)})" : text;
+    }));
 
     private void ShowHeaderMenu(Point screen)
     {
@@ -229,6 +370,8 @@ internal sealed class VideoListView : ListView
     public void SetItems(IEnumerable<VideoItem> items)
     {
         var selectedId = SelectedVideo?.Id;
+        HideHoverTip();
+        _hoverTarget = null;
         BeginUpdate();
         try
         {
@@ -266,9 +409,33 @@ internal sealed class VideoListView : ListView
                 row.SubItems[(int)VideoColumn.Duration].Text = FormatDuration(item.Details?.Duration);
                 row.SubItems[(int)VideoColumn.Resolution].Text = ResolutionText(item);
                 row.SubItems[(int)VideoColumn.Subtitles].Text = SubtitleText(item);
+                row.SubItems[(int)VideoColumn.Audio].Text = AudioText(item);
+                row.SubItems[(int)VideoColumn.Format].Text = FormatText(item);
             }
 
-            if (SortColumn is VideoColumn.Duration or VideoColumn.Resolution)
+            if (SortColumn is VideoColumn.Duration or VideoColumn.Resolution or VideoColumn.Subtitles or VideoColumn.Audio or VideoColumn.Format)
+            {
+                ApplySort();
+            }
+        }
+        finally
+        {
+            EndUpdate();
+        }
+    }
+
+    /// <summary>Refreshes the last played cells after a video was played.</summary>
+    public void RefreshLastPlayed()
+    {
+        BeginUpdate();
+        try
+        {
+            foreach (var row in _rows.Values)
+            {
+                row.SubItems[(int)VideoColumn.LastPlayed].Text = FormatTime(LastPlayed((VideoItem)row.Tag!));
+            }
+
+            if (SortColumn == VideoColumn.LastPlayed)
             {
                 ApplySort();
             }
@@ -296,22 +463,40 @@ internal sealed class VideoListView : ListView
 
     private void ApplySort()
     {
-        ListViewItemSorter = new RowComparer(SortColumn, SortDescending);
+        ListViewItemSorter = new RowComparer(SortColumn, SortDescending, LastPlayed);
         Sort();
     }
 
     private ListViewItem CreateRow(VideoItem item)
     {
-        var row = new ListViewItem(item.Title) { Tag = item, ToolTipText = item.FullPath };
+        var row = new ListViewItem(item.Title) { Tag = item };
         row.SubItems.Add(FormatDuration(item.Details?.Duration));
         row.SubItems.Add(SubtitleText(item));
         row.SubItems.Add(FormatSize(item.Size));
         row.SubItems.Add(ResolutionText(item));
-        row.SubItems.Add(item.Modified.ToString("d", L.Culture));
+        row.SubItems.Add(FormatTime(item.Modified));
         row.SubItems.Add(item.FolderPath);
+        row.SubItems.Add(AudioText(item));
+        row.SubItems.Add(FormatText(item));
+        row.SubItems.Add(FormatTime(LastPlayed(item)));
         _rows[item.Id] = row;
         return row;
     }
+
+    /// <summary>One entry per audio track, language first when tagged: "ITA AC3 5.1, ENG AAC 2.0".</summary>
+    internal static string AudioText(VideoItem item) => string.Join(", ", item.AudioTracks.Select(track =>
+        string.Join(" ", new[] { track.Language?.ToUpperInvariant(), track.Codec, ChannelText(track.Channels) }.Where(s => !string.IsNullOrEmpty(s)))));
+
+    /// <summary>Usual layout names: 6 channels are 5.1, 8 are 7.1.</summary>
+    internal static string? ChannelText(int channels) => channels switch
+    {
+        <= 0 => null,
+        6 => "5.1",
+        7 => "6.1",
+        8 => "7.1",
+        <= 5 => $"{channels}.0",
+        _ => $"{channels}ch",
+    };
 
     /// <summary>Formats of external files and embedded tracks, with the total count when above one: "SRT (42)".</summary>
     internal static string SubtitleText(VideoItem item)
@@ -326,8 +511,42 @@ internal sealed class VideoListView : ListView
         return formats.Count > 1 ? $"{names} ({formats.Count})" : names;
     }
 
-    internal static string ResolutionText(VideoItem item) =>
-        ResolutionLabel.Format(item.Details?.Width ?? 0, item.Details?.Height ?? 0);
+    /// <summary>Resolution, HDR format and frame rate: "2160p HDR10 23,976 fps".</summary>
+    internal static string ResolutionText(VideoItem item)
+    {
+        var details = item.Details;
+        if (details == null)
+        {
+            return "";
+        }
+
+        var fps = details.FrameRate > 0 ? details.FrameRate.ToString("0.###", L.Culture) + " fps" : null;
+        return JoinWords(ResolutionLabel.Format(details.Width, details.Height), details.Hdr, fps);
+    }
+
+    /// <summary>Container, video codec and overall bitrate: "MKV HEVC 8,5 Mbit/s".</summary>
+    internal static string FormatText(VideoItem item) =>
+        JoinWords(item.Extension.ToUpperInvariant(), item.Details?.VideoCodec, FormatBitrate(Bitrate(item)));
+
+    /// <summary>Overall bits per second: file size over duration, or what Windows reports.</summary>
+    internal static long Bitrate(VideoItem item) => item.Details switch
+    {
+        { Duration.TotalSeconds: >= 1 } d => (long)(item.Size * 8 / d.Duration.Value.TotalSeconds),
+        { } d => d.BitsPerSecond,
+        null => 0,
+    };
+
+    internal static string? FormatBitrate(long bitsPerSecond) => bitsPerSecond switch
+    {
+        <= 0 => null,
+        < 1_000_000 => (bitsPerSecond / 1000.0).ToString("0", L.Culture) + " kbit/s",
+        _ => (bitsPerSecond / 1_000_000.0).ToString(bitsPerSecond < 100_000_000 ? "0.0" : "0", L.Culture) + " Mbit/s",
+    };
+
+    /// <summary>Short date and time in the interface language.</summary>
+    internal static string FormatTime(DateTime? time) => time?.ToString("g", L.Culture) ?? "";
+
+    private static string JoinWords(params string?[] words) => string.Join(" ", words.Where(w => !string.IsNullOrEmpty(w)));
 
     internal static string FormatDuration(TimeSpan? duration) =>
         duration is { } d ? $"{(int)d.TotalHours}:{d.Minutes:00}:{d.Seconds:00}" : "";
@@ -346,7 +565,7 @@ internal sealed class VideoListView : ListView
         return unit == 0 ? $"{bytes} B" : value.ToString(value < 10 ? "0.00" : value < 100 ? "0.0" : "0", L.Culture) + " " + units[unit];
     }
 
-    private sealed class RowComparer(VideoColumn column, bool descending) : System.Collections.IComparer
+    private sealed class RowComparer(VideoColumn column, bool descending, Func<VideoItem, DateTime?> lastPlayed) : System.Collections.IComparer
     {
         public int Compare(object? x, object? y)
         {
@@ -361,6 +580,11 @@ internal sealed class VideoListView : ListView
                     .CompareTo((long)(b.Details?.Width ?? 0) * (b.Details?.Height ?? 0)),
                 VideoColumn.Date => a.Modified.CompareTo(b.Modified),
                 VideoColumn.Folder => StringComparer.CurrentCultureIgnoreCase.Compare(a.FolderPath, b.FolderPath),
+                VideoColumn.Audio => a.AudioTracks.Count != b.AudioTracks.Count
+                    ? a.AudioTracks.Count.CompareTo(b.AudioTracks.Count)
+                    : StringComparer.CurrentCultureIgnoreCase.Compare(AudioText(a), AudioText(b)),
+                VideoColumn.Format => Bitrate(a).CompareTo(Bitrate(b)),
+                VideoColumn.LastPlayed => Nullable.Compare(lastPlayed(a), lastPlayed(b)),
                 _ => 0,
             };
             if (result == 0)

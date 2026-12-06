@@ -283,8 +283,9 @@ internal sealed class MediaLibrary : IDisposable
     }
 
     /// <summary>
-    /// Duration and bitrate from the Windows property system; subtitle tracks from the container
-    /// headers, which also supply the frame size when Windows has none (typical for MKV).
+    /// Duration and bitrate from the Windows property system; tracks, video codec, HDR and frame
+    /// rate from the container headers, which also supply the frame size when Windows has none
+    /// (typical for MKV). Windows fills the codec and frame rate of containers not parsed here (AVI).
     /// </summary>
     internal static MediaDetails ReadDetails(string path)
     {
@@ -293,7 +294,16 @@ internal sealed class MediaLibrary : IDisposable
         var (width, height) = shell.Width > 0 && shell.Height > 0
             ? (shell.Width, shell.Height)
             : (container.Width, container.Height);
-        return shell with { Width = width, Height = height, EmbeddedSubtitles = container.Subtitles };
+        return shell with
+        {
+            Width = width,
+            Height = height,
+            EmbeddedSubtitles = container.SubtitleTracks,
+            AudioTracks = container.Audio,
+            VideoCodec = container.VideoCodec ?? shell.VideoCodec,
+            Hdr = container.Hdr,
+            FrameRate = container.FrameRate > 0 ? container.FrameRate : shell.FrameRate,
+        };
     }
 
     private void EnsureDetailsWorker()
@@ -557,7 +567,7 @@ internal sealed class MediaLibrary : IDisposable
     private sealed class CachedDetails
     {
         /// <summary>Bumped when the way details are read changes, so older cache entries are read again.</summary>
-        public const int CurrentProbeVersion = 2;
+        public const int CurrentProbeVersion = 4;
 
         public int ProbeVersion { get; set; }
 
@@ -575,7 +585,15 @@ internal sealed class MediaLibrary : IDisposable
 
         public long Bitrate { get; set; }
 
-        public List<string>? EmbeddedSubtitles { get; set; }
+        public List<CachedSubtitle>? SubtitleTracks { get; set; }
+
+        public List<CachedAudio>? AudioTracks { get; set; }
+
+        public string? VideoCodec { get; set; }
+
+        public string? Hdr { get; set; }
+
+        public double FrameRate { get; set; }
 
         public static CachedDetails From(VideoItem item, MediaDetails details) => new()
         {
@@ -587,13 +605,41 @@ internal sealed class MediaLibrary : IDisposable
             Width = details.Width,
             Height = details.Height,
             Bitrate = details.BitsPerSecond,
-            EmbeddedSubtitles = [.. details.EmbeddedSubtitles],
+            SubtitleTracks = [.. details.EmbeddedSubtitles.Select(s => new CachedSubtitle { Format = s.Format, Language = s.Language, Forced = s.Forced, Name = s.Name })],
+            AudioTracks = [.. details.AudioTracks.Select(a => new CachedAudio { Codec = a.Codec, Language = a.Language, Channels = a.Channels })],
+            VideoCodec = details.VideoCodec,
+            Hdr = details.Hdr,
+            FrameRate = details.FrameRate,
         };
 
         public MediaDetails ToDetails() =>
             new(DurationTicks.HasValue ? TimeSpan.FromTicks(DurationTicks.Value) : null, Width, Height, Bitrate)
             {
-                EmbeddedSubtitles = EmbeddedSubtitles ?? [],
+                EmbeddedSubtitles = SubtitleTracks?.Select(s => new SubtitleTrack(s.Format, s.Language, s.Forced, s.Name)).ToList() ?? [],
+                AudioTracks = AudioTracks?.Select(a => new AudioTrack(a.Codec, a.Language, a.Channels)).ToList() ?? [],
+                VideoCodec = VideoCodec,
+                Hdr = Hdr,
+                FrameRate = FrameRate,
             };
+    }
+
+    private sealed class CachedSubtitle
+    {
+        public string Format { get; set; } = "";
+
+        public string? Language { get; set; }
+
+        public bool Forced { get; set; }
+
+        public string? Name { get; set; }
+    }
+
+    private sealed class CachedAudio
+    {
+        public string Codec { get; set; } = "";
+
+        public string? Language { get; set; }
+
+        public int Channels { get; set; }
     }
 }

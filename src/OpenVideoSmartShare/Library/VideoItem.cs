@@ -33,9 +33,19 @@ internal sealed class VideoItem
         ExternalSubtitles.Select(p => Path.GetExtension(p).TrimStart('.').ToUpperInvariant());
 
     /// <summary>Formats of the subtitle tracks inside the file; empty until the details are read.</summary>
-    public IReadOnlyList<string> EmbeddedSubtitleFormats => Details?.EmbeddedSubtitles ?? [];
+    public IEnumerable<string> EmbeddedSubtitleFormats => EmbeddedSubtitles.Select(s => s.Format);
 
-    public int SubtitleCount => ExternalSubtitles.Count + EmbeddedSubtitleFormats.Count;
+    /// <summary>Subtitle tracks inside the file; empty until the details are read.</summary>
+    public IReadOnlyList<SubtitleTrack> EmbeddedSubtitles => Details?.EmbeddedSubtitles ?? [];
+
+    /// <summary>External subtitle files (language and forced flag from their names), then the embedded tracks.</summary>
+    public IEnumerable<SubtitleTrack> AllSubtitles =>
+        ExternalSubtitles.Select(p => ContainerInfoReader.ExternalSubtitle(p, FullPath)).Concat(EmbeddedSubtitles);
+
+    public int SubtitleCount => ExternalSubtitles.Count + EmbeddedSubtitles.Count;
+
+    /// <summary>Audio tracks inside the file; empty until the details are read.</summary>
+    public IReadOnlyList<AudioTrack> AudioTracks => Details?.AudioTracks ?? [];
 
     public string FileName => Path.GetFileName(FullPath);
 

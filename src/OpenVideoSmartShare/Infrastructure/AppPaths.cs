@@ -17,6 +17,8 @@ internal static class AppPaths
 
     public static string LibraryCacheFile => Path.Combine(DataDirectory, "library-cache.json");
 
+    public static string PlayHistoryFile => Path.Combine(DataDirectory, "play-history.json");
+
     public static string LogFile => Path.Combine(DataDirectory, "log.txt");
 
     public static string ExecutablePath => Environment.ProcessPath ?? Application.ExecutablePath;

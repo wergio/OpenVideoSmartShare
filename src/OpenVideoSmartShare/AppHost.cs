@@ -17,7 +17,8 @@ internal sealed class AppHost : IAsyncDisposable
         Version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "1.0.0";
         Library = new MediaLibrary(settings, AppPaths.LibraryCacheFile);
         Access = new DeviceAccess(settings);
-        Server = new MediaServer(settings, Library, Access, Version);
+        History = new PlayHistory(AppPaths.PlayHistoryFile);
+        Server = new MediaServer(settings, Library, Access, Version, History);
         Ssdp = new SsdpService(() => Server.IsRunning
             ? new SsdpAdvertisement(Settings.Read(s => s.ServerUuid), Server.Port, Server.ServerHeader)
             : null);
@@ -35,6 +36,9 @@ internal sealed class AppHost : IAsyncDisposable
     public MediaLibrary Library { get; }
 
     public DeviceAccess Access { get; }
+
+    /// <summary>When each video was last played.</summary>
+    public PlayHistory History { get; }
 
     public MediaServer Server { get; }
 

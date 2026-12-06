@@ -10,8 +10,20 @@ internal sealed record MediaDetails(TimeSpan? Duration, int Width, int Height, l
 
     public string? Resolution => Width > 0 && Height > 0 ? $"{Width}x{Height}" : null;
 
-    /// <summary>One format (SRT, PGS...) per subtitle track stored inside the file.</summary>
-    public IReadOnlyList<string> EmbeddedSubtitles { get; init; } = [];
+    /// <summary>Subtitle tracks stored inside the file, in file order.</summary>
+    public IReadOnlyList<SubtitleTrack> EmbeddedSubtitles { get; init; } = [];
+
+    /// <summary>Audio tracks stored inside the file, in file order.</summary>
+    public IReadOnlyList<AudioTrack> AudioTracks { get; init; } = [];
+
+    /// <summary>Codec of the video track (HEVC, H.264...), null when unknown.</summary>
+    public string? VideoCodec { get; init; }
+
+    /// <summary>DV, HDR10 or HLG; null for SDR or unknown.</summary>
+    public string? Hdr { get; init; }
+
+    /// <summary>Frames per second, 0 when unknown.</summary>
+    public double FrameRate { get; init; }
 }
 
 /// <summary>
@@ -27,12 +39,15 @@ internal static class MediaInfoReader
     private static readonly PropertyKey FrameHeight = new(VideoFormat, 4);    // VT_UI4
     private static readonly PropertyKey TotalBitrate = new(VideoFormat, 43);  // VT_UI4, bit/s
     private static readonly PropertyKey EncodingBitrate = new(VideoFormat, 8); // VT_UI4, bit/s
+    private static readonly PropertyKey FrameRate = new(VideoFormat, 6);      // VT_UI4, frames per 1000 s
+    private static readonly PropertyKey Compression = new(VideoFormat, 10);   // VT_LPWSTR, media subtype GUID
 
     private const int GpsOpenSlowItem = 0x10;
     private const int GpsBestEffort = 0x40;
     private const int GpsNoOplock = 0x80;
     private const ushort VtUi4 = 19;
     private const ushort VtUi8 = 21;
+    private const ushort VtLpwstr = 31;
 
     public static MediaDetails Read(string path)
     {
@@ -55,11 +70,16 @@ internal static class MediaInfoReader
                 bitrate = ReadUInt32(store, EncodingBitrate);
             }
 
+            var frameRate = ReadUInt32(store, FrameRate);
             return new MediaDetails(
                 duration > 0 ? TimeSpan.FromTicks((long)duration) : null,
                 (int)width,
                 (int)height,
-                bitrate);
+                bitrate)
+            {
+                FrameRate = frameRate > 0 ? ContainerInfoReader.FrameRateFromDuration(1000.0 / frameRate) : 0,
+                VideoCodec = SubtypeCodec(ReadString(store, Compression)),
+            };
         }
         catch (Exception ex) when (ex is COMException or InvalidCastException or ArgumentException)
         {
@@ -100,6 +120,45 @@ internal static class MediaInfoReader
 
     private static uint ReadUInt32(IPropertyStore store, PropertyKey key) => (uint)Math.Min(ReadUInt64(store, key), uint.MaxValue);
 
+    private static string? ReadString(IPropertyStore store, PropertyKey key)
+    {
+        var k = key;
+        if (store.GetValue(ref k, out var value) != 0)
+        {
+            return null;
+        }
+
+        try
+        {
+            return value.Type == VtLpwstr ? Marshal.PtrToStringUni(value.Pointer) : null;
+        }
+        finally
+        {
+            PropVariantClear(ref value);
+        }
+    }
+
+    /// <summary>
+    /// Codec of a Media Foundation video subtype: "{XXXXXXXX-0000-0010-8000-00AA00389B71}",
+    /// where the first field is the four-character code in little-endian order.
+    /// </summary>
+    internal static string? SubtypeCodec(string? subtype)
+    {
+        if (!Guid.TryParse(subtype, out var guid))
+        {
+            return null;
+        }
+
+        var bytes = guid.ToByteArray();
+        if (!bytes.AsSpan(4).SequenceEqual(new Guid("00000000-0000-0010-8000-00AA00389B71").ToByteArray().AsSpan(4)))
+        {
+            return null;
+        }
+
+        var fourcc = System.Text.Encoding.ASCII.GetString(bytes, 0, 4);
+        return fourcc.All(c => c is >= ' ' and <= '~') ? ContainerInfoReader.FourCcName(fourcc) : null;
+    }
+
     [DllImport("shell32.dll", CharSet = CharSet.Unicode, PreserveSig = true)]
     private static extern int SHGetPropertyStoreFromParsingName(
         string path, IntPtr bindContext, int flags, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out IPropertyStore store);
@@ -120,6 +179,7 @@ internal static class MediaInfoReader
         [FieldOffset(0)] public ushort Type;
         [FieldOffset(8)] public uint UInt32;
         [FieldOffset(8)] public ulong UInt64;
+        [FieldOffset(8)] public IntPtr Pointer;
     }
 
     [ComImport]

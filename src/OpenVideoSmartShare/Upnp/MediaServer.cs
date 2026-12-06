@@ -28,16 +28,21 @@ internal sealed class MediaServer : IAsyncDisposable
     private readonly MediaLibrary _library;
     private readonly DeviceAccess _access;
     private readonly string _version;
+    private readonly PlayHistory? _history;
     private readonly EventSubscriptions _events = new();
     private readonly Dictionary<string, byte[]> _icons = new(StringComparer.Ordinal);
     private WebApplication? _app;
 
-    public MediaServer(SettingsStore settings, MediaLibrary library, DeviceAccess access, string version)
+    /// <summary>A media response open this long means the video is being watched, not probed.</summary>
+    public static readonly TimeSpan PlayedAfter = TimeSpan.FromSeconds(10);
+
+    public MediaServer(SettingsStore settings, MediaLibrary library, DeviceAccess access, string version, PlayHistory? history = null)
     {
         _settings = settings;
         _library = library;
         _access = access;
         _version = version;
+        _history = history;
         ServerHeader = $"Windows/{Environment.OSVersion.Version.Major}.{Environment.OSVersion.Version.Minor} UPnP/1.0 DLNADOC/1.50 OpenVideoSmartShare/{version}";
     }
 
@@ -350,7 +355,39 @@ internal sealed class MediaServer : IAsyncDisposable
 
         // HEAD only checks the file (the TV sends it on SetAVTransportURI): not a stream.
         using var stream = HttpMethods.IsHead(context.Request.Method) ? null : Streams.Begin(remote);
+        using var played = HttpMethods.IsHead(context.Request.Method) ? null : RecordPlayWhenWatched(item);
         await ServeFileAsync(context, item.FullPath, item.MimeType).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Records the video as played, with the time this response started, once the response has
+    /// stayed open for <see cref="PlayedAfter"/>; dispose when the response ends.
+    /// </summary>
+    private IDisposable? RecordPlayWhenWatched(VideoItem item)
+    {
+        if (_history == null)
+        {
+            return null;
+        }
+
+        var started = DateTime.UtcNow;
+        // Streams opened again while watching (seek, pause) belong to the same viewing.
+        var session = (item.Details?.Duration ?? TimeSpan.FromHours(2)) * 1.5;
+        var watched = new CancellationTokenSource();
+        _ = Task.Delay(PlayedAfter, watched.Token).ContinueWith(
+            _ => _history.Record(item.FullPath, started, session),
+            CancellationToken.None, TaskContinuationOptions.OnlyOnRanToCompletion, TaskScheduler.Default);
+        return new ResponseEnd(watched);
+    }
+
+    /// <summary>Cancels the pending "played" record when the response ends.</summary>
+    private sealed class ResponseEnd(CancellationTokenSource watched) : IDisposable
+    {
+        public void Dispose()
+        {
+            watched.Cancel();
+            watched.Dispose();
+        }
     }
 
     private async Task ServeSubtitleAsync(HttpContext context, IPAddress remote, string userAgent, string path)

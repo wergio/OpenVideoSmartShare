@@ -179,12 +179,14 @@ internal sealed class MainForm : Form
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
         _list.ContextMenuStrip = _listMenu;
         _list.DefaultColumnWidth = c => Scaled(DefaultColumnWidths[(int)c]);
+        _list.LastPlayed = item => _host.History.LastPlayed(item.FullPath);
         _listMenu.Opening += (_, e) => e.Cancel = !BuildListMenu();
         _statusTimer.Tick += (_, _) => UpdateStatus();
         _streamTimer.Tick += (_, _) => UpdateStopButton();
 
         _host.Library.SnapshotChanged += (_, _) => PostToUi(ReloadList);
         _host.Library.DetailsChanged += (_, _) => PostToUi(_list.RefreshDetails);
+        _host.History.Changed += OnHistoryChanged;
         _host.Library.ScanStateChanged += (_, _) => PostToUi(UpdateStatus);
         _host.Renderers.Changed += (_, _) => PostToUi(ReloadRenderers);
         _host.Settings.Changed += OnSettingsChanged;
@@ -255,6 +257,7 @@ internal sealed class MainForm : Form
         {
             L.LanguageChanged -= OnLanguageChanged;
             _host.Settings.Changed -= OnSettingsChanged;
+            _host.History.Changed -= OnHistoryChanged;
             _statusTimer.Dispose();
             _transportTimer.Dispose();
             _toolTip.Dispose();
@@ -430,7 +433,7 @@ internal sealed class MainForm : Form
 
     private const int VolumeStep = 2;
     // Per VideoColumn, at 96 DPI and 100% text.
-    private static readonly int[] DefaultColumnWidths = [460, 75, 80, 90, 95, 90, 260];
+    private static readonly int[] DefaultColumnWidths = [460, 75, 80, 90, 175, 125, 260, 170, 165, 125];
     // Loading a video can take a while before the TV reports PLAYING.
     private static readonly TimeSpan SessionStartGrace = TimeSpan.FromSeconds(15);
     private static readonly string[] PlaybackStates = ["PLAYING", "PAUSED_PLAYBACK", "TRANSITIONING"];
@@ -527,6 +530,9 @@ internal sealed class MainForm : Form
             VideoColumn.Size => "col.size",
             VideoColumn.Resolution => "col.resolution",
             VideoColumn.Date => "col.date",
+            VideoColumn.Audio => "col.audio",
+            VideoColumn.Format => "col.format",
+            VideoColumn.LastPlayed => "col.lastPlayed",
             _ => "col.folder",
         }));
     }
@@ -1134,6 +1140,8 @@ internal sealed class MainForm : Form
         }
     }
 
+    private void OnHistoryChanged(object? sender, EventArgs e) => PostToUi(_list.RefreshLastPlayed);
+
     private void RestoreLayout()
     {
         var layout = _host.Settings.Read(s => s.Window);
@@ -1149,7 +1157,21 @@ internal sealed class MainForm : Form
             _restoreMaximized = layout.Maximized;
         }
 
-        _list.RestoreColumns(layout.ColumnWidths, layout.ColumnOrder, layout.HiddenColumns);
+        var widths = layout.ColumnWidths;
+        if (widths != null && widths.Length <= (int)VideoColumn.Format)
+        {
+            // Saved before the date had a time and the resolution its HDR and frame rate.
+            widths = (int[])widths.Clone();
+            foreach (var widened in new[] { VideoColumn.Resolution, VideoColumn.Date })
+            {
+                if ((int)widened < widths.Length)
+                {
+                    widths[(int)widened] = Math.Max(widths[(int)widened], Scaled(DefaultColumnWidths[(int)widened]));
+                }
+            }
+        }
+
+        _list.RestoreColumns(widths, layout.ColumnOrder, layout.HiddenColumns);
         if (Enum.IsDefined((VideoColumn)layout.SortColumn))
         {
             _list.SortBy((VideoColumn)layout.SortColumn, toggle: false, descending: layout.SortDescending);
