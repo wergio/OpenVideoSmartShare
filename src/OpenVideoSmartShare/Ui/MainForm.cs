@@ -178,6 +178,7 @@ internal sealed class MainForm : Form
         _list.DoubleClick += async (_, _) => await PlaySelectedAsync(useDefault: true);
         _list.SelectedIndexChanged += (_, _) => UpdateButtons();
         _list.ContextMenuStrip = _listMenu;
+        _list.DefaultColumnWidth = c => Scaled(DefaultColumnWidths[(int)c]);
         _listMenu.Opening += (_, e) => e.Cancel = !BuildListMenu();
         _statusTimer.Tick += (_, _) => UpdateStatus();
         _streamTimer.Tick += (_, _) => UpdateStopButton();
@@ -300,7 +301,7 @@ internal sealed class MainForm : Form
         SuspendLayout();
         // The form font reaches the list and the labels; tool strips, the menu and the
         // glyph buttons have fonts of their own.
-        foreach (var control in new Control[] { this, _toolbar, _settingsStrip, _status, _listMenu, _volumeDown, _volumeUp })
+        foreach (var control in new Control[] { this, _toolbar, _settingsStrip, _status, _listMenu, _list.HeaderMenu, _volumeDown, _volumeUp })
         {
             var font = control.Font;
             control.Font = new Font(font.FontFamily, font.Size * ratio, font.Style, font.Unit);
@@ -312,11 +313,7 @@ internal sealed class MainForm : Form
             host.Font = _toolbar.Font;
         }
 
-        foreach (ColumnHeader column in _list.Columns)
-        {
-            column.Width = (int)Math.Round(column.Width * ratio);
-        }
-
+        _list.ScaleColumnWidths(ratio);
         ResumeLayout(true);
     }
 
@@ -432,6 +429,8 @@ internal sealed class MainForm : Form
     }
 
     private const int VolumeStep = 2;
+    // Per VideoColumn, at 96 DPI and 100% text.
+    private static readonly int[] DefaultColumnWidths = [460, 75, 80, 90, 95, 90, 260];
     // Loading a video can take a while before the TV reports PLAYING.
     private static readonly TimeSpan SessionStartGrace = TimeSpan.FromSeconds(15);
     private static readonly string[] PlaybackStates = ["PLAYING", "PAUSED_PLAYBACK", "TRANSITIONING"];
@@ -1150,19 +1149,11 @@ internal sealed class MainForm : Form
             _restoreMaximized = layout.Maximized;
         }
 
-        var widths = layout.ColumnWidths;
-        var defaults = new[] { 460, 75, 80, 90, 95, 90, 260 };
-        for (var i = 0; i < _list.Columns.Count; i++)
-        {
-            _list.Columns[i].Width = widths != null && i < widths.Length && widths[i] > 20 ? widths[i] : Scaled(defaults[i]);
-        }
-
+        _list.RestoreColumns(layout.ColumnWidths, layout.ColumnOrder, layout.HiddenColumns);
         if (Enum.IsDefined((VideoColumn)layout.SortColumn))
         {
             _list.SortBy((VideoColumn)layout.SortColumn, toggle: false, descending: layout.SortDescending);
         }
-
-        _list.FillLastColumn();
     }
 
     /// <summary>
@@ -1178,7 +1169,7 @@ internal sealed class MainForm : Form
         }
 
         var bounds = WindowState == FormWindowState.Normal ? Bounds : RestoreBounds;
-        var widths = _list.Columns.Cast<ColumnHeader>().Select(c => c.Width).ToArray();
+        var columns = Enum.GetValues<VideoColumn>();
         _host.Settings.Update(s => s.Window = new Settings.WindowLayout
         {
             Left = bounds.Left,
@@ -1188,7 +1179,9 @@ internal sealed class MainForm : Form
             // Minimized from maximized: Windows remembers it would restore to maximized.
             Maximized = WindowState == FormWindowState.Maximized
                 || (WindowState == FormWindowState.Minimized && RestoresToMaximized()),
-            ColumnWidths = widths,
+            ColumnWidths = columns.Select(_list.ColumnWidth).ToArray(),
+            ColumnOrder = columns.Select(c => _list.Columns[(int)c].DisplayIndex).ToArray(),
+            HiddenColumns = columns.Where(c => !_list.IsColumnShown(c)).Select(c => (int)c).ToArray(),
             SortColumn = (int)_list.SortColumn,
             SortDescending = _list.SortDescending,
         }, notify: false);

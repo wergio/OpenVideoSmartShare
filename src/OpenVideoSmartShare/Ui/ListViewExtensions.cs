@@ -2,23 +2,24 @@ namespace OpenVideoSmartShare.Ui;
 
 internal static class ListViewExtensions
 {
+    /// <summary>
+    /// The right-most column on screen, by display order, among those that are shown: hidden
+    /// columns have no width.
+    /// </summary>
+    public static ColumnHeader? LastShownColumn(this ListView list) =>
+        list.Columns.Cast<ColumnHeader>().Where(c => c.Width > 0).MaxBy(c => c.DisplayIndex);
+
     /// <summary>Stretches the last column over the remaining width so no horizontal scrollbar appears.</summary>
     public static void FillLastColumn(this ListView list, int minimumLogicalWidth = 80)
     {
-        if (list.Columns.Count == 0 || !list.IsHandleCreated)
+        if (list.Columns.Count == 0 || !list.IsHandleCreated || list.LastShownColumn() is not { } last)
         {
             return;
         }
 
-        var others = 0;
-        for (var i = 0; i < list.Columns.Count - 1; i++)
-        {
-            others += list.Columns[i].Width;
-        }
-
+        var others = list.Columns.Cast<ColumnHeader>().Where(c => c != last).Sum(c => c.Width);
         var remaining = list.ClientSize.Width - others;
         var minimum = list.LogicalToDeviceUnits(minimumLogicalWidth);
-        var last = list.Columns[^1];
         var width = Math.Max(minimum, remaining);
         if (last.Width != width)
         {
@@ -32,7 +33,7 @@ internal static class ListViewExtensions
         list.Resize += (_, _) => list.FillLastColumn();
         list.ColumnWidthChanged += (_, e) =>
         {
-            if (e.ColumnIndex != list.Columns.Count - 1)
+            if (list.Columns[e.ColumnIndex] != list.LastShownColumn())
             {
                 list.FillLastColumn();
             }

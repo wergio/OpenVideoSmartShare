@@ -91,7 +91,14 @@ internal sealed class WindowLayout
 
     public bool Maximized { get; set; }
 
+    /// <summary>Per column (VideoColumn order); a hidden column keeps the width it gets back when shown.</summary>
     public int[]? ColumnWidths { get; set; }
+
+    /// <summary>Display position of each column (VideoColumn order).</summary>
+    public int[]? ColumnOrder { get; set; }
+
+    /// <summary>Hidden columns (VideoColumn values); the title is never hidden.</summary>
+    public int[]? HiddenColumns { get; set; }
 
     public int SortColumn { get; set; }
 
