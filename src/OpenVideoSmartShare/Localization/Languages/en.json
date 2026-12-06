@@ -64,6 +64,8 @@
   "settings.language": "Language",
   "settings.languageAuto": "Automatic (Windows language)",
   "settings.startWithWindows": "Start with Windows",
+  "settings.textSize": "Text size",
+  "settings.textSizeDefault": "{0} (default)",
   "settings.serverAddress": "Server address",
   "settings.defaultTv": "Default TV",
   "settings.defaultTvHint": "Double-clicking a video plays it on this TV.",

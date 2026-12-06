@@ -64,6 +64,8 @@
   "settings.language": "Taal",
   "settings.languageAuto": "Automatisch (Windows-taal)",
   "settings.startWithWindows": "Starten met Windows",
+  "settings.textSize": "Tekstgrootte",
+  "settings.textSizeDefault": "{0} (standaard)",
   "settings.serverAddress": "Serveradres",
   "settings.defaultTv": "Standaard-tv",
   "settings.defaultTvHint": "Dubbelklik op een video om deze op deze tv af te spelen.",

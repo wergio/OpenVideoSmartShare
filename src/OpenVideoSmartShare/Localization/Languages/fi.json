@@ -64,6 +64,8 @@
   "settings.language": "Kieli",
   "settings.languageAuto": "Automaattinen (Windowsin kieli)",
   "settings.startWithWindows": "Käynnistä Windowsin käynnistyessä",
+  "settings.textSize": "Tekstin koko",
+  "settings.textSizeDefault": "{0} (oletus)",
   "settings.serverAddress": "Palvelimen osoite",
   "settings.defaultTv": "Oletustelevisio",
   "settings.defaultTvHint": "Videon kaksoisnapsautus toistaa sen tässä televisiossa.",

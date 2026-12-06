@@ -64,6 +64,8 @@
   "settings.language": "言語",
   "settings.languageAuto": "自動 (Windows の言語)",
   "settings.startWithWindows": "Windows の起動時に開始",
+  "settings.textSize": "文字のサイズ",
+  "settings.textSizeDefault": "{0} (既定)",
   "settings.serverAddress": "サーバーのアドレス",
   "settings.defaultTv": "既定のテレビ",
   "settings.defaultTvHint": "ビデオをダブルクリックすると、このテレビで再生されます。",

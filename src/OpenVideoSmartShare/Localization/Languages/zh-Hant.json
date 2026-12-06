@@ -64,6 +64,8 @@
   "settings.language": "語言",
   "settings.languageAuto": "自動 (Windows 語言)",
   "settings.startWithWindows": "隨 Windows 啟動",
+  "settings.textSize": "文字大小",
+  "settings.textSizeDefault": "{0}（預設）",
   "settings.serverAddress": "伺服器位址",
   "settings.defaultTv": "預設電視",
   "settings.defaultTvHint": "按兩下影片即可在這台電視上播放。",

@@ -64,6 +64,8 @@
   "settings.language": "Γλώσσα",
   "settings.languageAuto": "Αυτόματα (γλώσσα των Windows)",
   "settings.startWithWindows": "Εκκίνηση με τα Windows",
+  "settings.textSize": "Μέγεθος κειμένου",
+  "settings.textSizeDefault": "{0} (προεπιλογή)",
   "settings.serverAddress": "Διεύθυνση διακομιστή",
   "settings.defaultTv": "Προεπιλεγμένη τηλεόραση",
   "settings.defaultTvHint": "Με διπλό κλικ σε ένα βίντεο, αυτό αναπαράγεται σε αυτήν την τηλεόραση.",

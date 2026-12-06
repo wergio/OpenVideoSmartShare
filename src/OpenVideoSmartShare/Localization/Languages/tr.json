@@ -64,6 +64,8 @@
   "settings.language": "Dil",
   "settings.languageAuto": "Otomatik (Windows dili)",
   "settings.startWithWindows": "Windows ile başlat",
+  "settings.textSize": "Metin boyutu",
+  "settings.textSizeDefault": "{0} (varsayılan)",
   "settings.serverAddress": "Sunucu adresi",
   "settings.defaultTv": "Varsayılan TV",
   "settings.defaultTvHint": "Bir videoya çift tıklandığında bu TV'de oynatılır.",

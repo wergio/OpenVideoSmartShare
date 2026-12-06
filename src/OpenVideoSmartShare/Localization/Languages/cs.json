@@ -64,6 +64,8 @@
   "settings.language": "Jazyk",
   "settings.languageAuto": "Automaticky (jazyk systému Windows)",
   "settings.startWithWindows": "Spouštět se systémem Windows",
+  "settings.textSize": "Velikost textu",
+  "settings.textSizeDefault": "{0} (výchozí)",
   "settings.serverAddress": "Adresa serveru",
   "settings.defaultTv": "Výchozí televizor",
   "settings.defaultTvHint": "Poklepáním na video se přehraje na tomto televizoru.",

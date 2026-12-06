@@ -64,6 +64,8 @@
   "settings.language": "Nyelv",
   "settings.languageAuto": "Automatikus (a Windows nyelve)",
   "settings.startWithWindows": "Indítás a Windowszal",
+  "settings.textSize": "Szövegméret",
+  "settings.textSizeDefault": "{0} (alapértelmezett)",
   "settings.serverAddress": "Kiszolgáló címe",
   "settings.defaultTv": "Alapértelmezett tévé",
   "settings.defaultTvHint": "Egy videóra duplán kattintva ezen a tévén indul el.",

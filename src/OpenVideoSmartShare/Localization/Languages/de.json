@@ -64,6 +64,8 @@
   "settings.language": "Sprache",
   "settings.languageAuto": "Automatisch (Windows-Sprache)",
   "settings.startWithWindows": "Mit Windows starten",
+  "settings.textSize": "Textgröße",
+  "settings.textSizeDefault": "{0} (Standard)",
   "settings.serverAddress": "Serveradresse",
   "settings.defaultTv": "Standard-TV",
   "settings.defaultTvHint": "Ein Doppelklick auf ein Video gibt es auf diesem Fernseher wieder.",

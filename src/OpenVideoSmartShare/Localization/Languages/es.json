@@ -64,6 +64,8 @@
   "settings.language": "Idioma",
   "settings.languageAuto": "Automático (idioma de Windows)",
   "settings.startWithWindows": "Iniciar con Windows",
+  "settings.textSize": "Tamaño del texto",
+  "settings.textSizeDefault": "{0} (predeterminado)",
   "settings.serverAddress": "Dirección del servidor",
   "settings.defaultTv": "Televisor predeterminado",
   "settings.defaultTvHint": "Al hacer doble clic en un vídeo, se reproduce en este televisor.",

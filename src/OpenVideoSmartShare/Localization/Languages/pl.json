@@ -64,6 +64,8 @@
   "settings.language": "Język",
   "settings.languageAuto": "Automatycznie (język systemu Windows)",
   "settings.startWithWindows": "Uruchamiaj z systemem Windows",
+  "settings.textSize": "Rozmiar tekstu",
+  "settings.textSizeDefault": "{0} (domyślny)",
   "settings.serverAddress": "Adres serwera",
   "settings.defaultTv": "Domyślny telewizor",
   "settings.defaultTvHint": "Dwukrotne kliknięcie filmu odtwarza go na tym telewizorze.",

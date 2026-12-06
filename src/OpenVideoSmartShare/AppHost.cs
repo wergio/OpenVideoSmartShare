@@ -129,6 +129,7 @@ internal sealed class AppHost : IAsyncDisposable
                 .ToList();
             s.Language = edited.Language;
             s.StartWithWindows = edited.StartWithWindows;
+            s.FontScale = edited.FontScale;
             s.DefaultRendererUdn = edited.DefaultRendererUdn;
             s.DefaultRendererName = edited.DefaultRendererName;
             // Only the choice comes from the dialog: address, name and TV may have been

@@ -64,6 +64,8 @@
   "settings.language": "Språk",
   "settings.languageAuto": "Automatiskt (Windows-språk)",
   "settings.startWithWindows": "Starta med Windows",
+  "settings.textSize": "Textstorlek",
+  "settings.textSizeDefault": "{0} (standard)",
   "settings.serverAddress": "Serveradress",
   "settings.defaultTv": "Standard-tv",
   "settings.defaultTvHint": "Dubbelklicka på en video för att spela upp den på den här tv:n.",

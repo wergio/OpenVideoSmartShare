@@ -30,6 +30,8 @@ internal sealed class SettingsForm : Form
     private readonly Label _nameHint = new() { AutoSize = true, ForeColor = SystemColors.GrayText };
     private readonly Label _languageLabel = new() { AutoSize = true };
     private readonly ComboBox _language = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
+    private readonly Label _textSizeLabel = new() { AutoSize = true };
+    private readonly ComboBox _textSize = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 360 };
     private readonly CheckBox _startWithWindows = new() { AutoSize = true };
     private readonly Label _addressLabel = new() { AutoSize = true };
     private readonly TextBox _address = new() { ReadOnly = true, Width = 360, BorderStyle = BorderStyle.FixedSingle };
@@ -204,6 +206,9 @@ internal sealed class SettingsForm : Form
         grid.Controls.Add(_languageLabel);
         grid.Controls.Add(_language);
         grid.Controls.Add(Spacer());
+        grid.Controls.Add(_textSizeLabel);
+        grid.Controls.Add(_textSize);
+        grid.Controls.Add(Spacer());
         grid.Controls.Add(_startWithWindows);
         page.Controls.Add(grid);
         return page;
@@ -275,6 +280,7 @@ internal sealed class SettingsForm : Form
         _nameLabel.Text = L.T("settings.serverName");
         _nameHint.Text = L.T("settings.deviceNameHint");
         _languageLabel.Text = L.T("settings.language");
+        _textSizeLabel.Text = L.T("settings.textSize");
         _startWithWindows.Text = L.T("settings.startWithWindows");
         _addressLabel.Text = L.T("settings.serverAddress");
         _firewallLabel.Text = L.T("settings.firewall");
@@ -308,6 +314,7 @@ internal sealed class SettingsForm : Form
         }
 
         _language.SelectedIndex = Math.Max(0, _language.Items.Cast<LanguageChoice>().ToList().FindIndex(l => l.Code == _edited.Language));
+        ReloadTextSizes(AppSettings.NormalizeFontScale(_edited.FontScale));
         _startWithWindows.Checked = _edited.StartWithWindows;
         _address.Text = _host.Server.IsRunning
             ? $"{_host.Server.BaseUrlFor(null)}/description.xml"
@@ -317,6 +324,21 @@ internal sealed class SettingsForm : Form
         _ = RefreshFirewallStateAsync();
     }
 
+    /// <summary>"100% (default)", "115%", ... formatted for the UI language, with <paramref name="selected"/> selected.</summary>
+    private void ReloadTextSizes(int selected)
+    {
+        _textSize.Items.Clear();
+        foreach (var percent in AppSettings.FontScales)
+        {
+            var text = (percent / 100.0).ToString("P0", L.Culture);
+            _textSize.Items.Add(new TextSizeChoice(percent, percent == 100 ? L.F("settings.textSizeDefault", text) : text));
+        }
+
+        _textSize.SelectedIndex = Math.Max(0, Array.IndexOf(AppSettings.FontScales, selected));
+    }
+
+    private int SelectedFontScale() => (_textSize.SelectedItem as TextSizeChoice)?.Percent ?? 100;
+
     /// <summary>
     /// Compares with the saved settings instead of tracking edits: controls raise change
     /// events on their own, e.g. a list view reports its checked items when first shown.
@@ -324,13 +346,14 @@ internal sealed class SettingsForm : Form
     private bool HasChanges()
     {
         var saved = _host.Settings.Snapshot();
-        return ChangeKey(saved, saved.ServerName, saved.Language, saved.StartWithWindows)
-               != ChangeKey(_edited, _name.Text.Trim(), (_language.SelectedItem as LanguageChoice)?.Code ?? L.AutoLanguage, _startWithWindows.Checked);
+        return ChangeKey(saved, saved.ServerName, saved.Language, AppSettings.NormalizeFontScale(saved.FontScale), saved.StartWithWindows)
+               != ChangeKey(_edited, _name.Text.Trim(), (_language.SelectedItem as LanguageChoice)?.Code ?? L.AutoLanguage, SelectedFontScale(), _startWithWindows.Checked);
     }
 
-    private static string ChangeKey(AppSettings s, string name, string language, bool startWithWindows) => string.Join("\n",
+    private static string ChangeKey(AppSettings s, string name, string language, int fontScale, bool startWithWindows) => string.Join("\n",
         name,
         language,
+        fontScale,
         startWithWindows,
         s.DefaultRendererUdn,
         string.Join("|", s.SharedFolders.Select(f => $"{f.Path}*{f.IncludeSubfolders}")),
@@ -672,8 +695,11 @@ internal sealed class SettingsForm : Form
         _edited.ServerName = name;
         _edited.Language = (_language.SelectedItem as LanguageChoice)?.Code ?? L.AutoLanguage;
         _edited.StartWithWindows = _startWithWindows.Checked;
+        _edited.FontScale = SelectedFontScale();
         _host.ApplySettings(_edited);
         ApplyTexts();
+        // "(default)" follows a language change made in the same dialog.
+        ReloadTextSizes(_edited.FontScale);
         ReloadFolders();
         ReloadDefaultTvOptions();
         ReloadDevices();
@@ -703,6 +729,11 @@ internal sealed class SettingsForm : Form
     }
 
     private sealed record LanguageChoice(string Code, string Name)
+    {
+        public override string ToString() => Name;
+    }
+
+    private sealed record TextSizeChoice(int Percent, string Name)
     {
         public override string ToString() => Name;
     }

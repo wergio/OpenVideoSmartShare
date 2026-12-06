@@ -59,6 +59,9 @@ internal sealed class AppSettings
 
     public bool StartWithWindows { get; set; } = true;
 
+    /// <summary>Text size of the main window, in percent of the Windows default (one of <see cref="FontScales"/>).</summary>
+    public int FontScale { get; set; } = 100;
+
     /// <summary>The user answered "No" to the firewall prompt; it is offered again only from Settings.</summary>
     public bool FirewallPromptDeclined { get; set; }
 
@@ -66,7 +69,13 @@ internal sealed class AppSettings
 
     public WindowLayout Window { get; set; } = new();
 
+    /// <summary>Text sizes offered in Settings, in percent.</summary>
+    public static readonly int[] FontScales = [100, 115, 130, 150, 175, 200];
+
     public static string DefaultServerName() => $"OpenVideoSmartShare {Environment.MachineName}";
+
+    /// <summary>Falls back to 100% for a value that is not offered (e.g. a hand-edited file).</summary>
+    public static int NormalizeFontScale(int percent) => FontScales.Contains(percent) ? percent : 100;
 }
 
 /// <summary>Main window geometry and list layout.</summary>

@@ -35,7 +35,9 @@ internal sealed class MainForm : Form
     };
     private readonly ToolStripButton _refreshButton = new();
     private readonly Label _playToLabel = ToolbarLabel();
-    private readonly ComboBox _rendererCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList };
+    // AutoSize: its group then measures it by its real height. Otherwise it uses the height last set
+    // on the combo box, which a new font does not update (Windows sizes a drop-down list by itself).
+    private readonly ComboBox _rendererCombo = new() { DropDownStyle = ComboBoxStyle.DropDownList, AutoSize = true };
     private readonly ToolStripButton _playButton = new();
     // Buttons that cannot act right now are hidden rather than disabled.
     private readonly ToolStripButton _pauseButton = new() { AutoToolTip = false, Visible = false };
@@ -79,6 +81,8 @@ internal sealed class MainForm : Form
     // Applied in OnLoad: setting WindowState on a hidden window is only cached by WinForms, and any
     // WM_WINDOWPOSCHANGED received while hidden (e.g. while starting in the tray) resets it to Normal.
     private bool _restoreMaximized;
+    // Text size chosen in Settings, in percent; the fonts below are scaled by it.
+    private int _fontScale = 100;
     private bool _updatingRenderers;
     private bool _stopping;
     private bool _pausing;
@@ -151,6 +155,7 @@ internal sealed class MainForm : Form
         Controls.Add(_status);
         ResumeLayout(false);
         PerformLayout();
+        ApplyFontScale(Settings.AppSettings.NormalizeFontScale(_host.Settings.Read(s => s.FontScale)));
         ApplyDpiSizes();
         DpiChanged += (_, _) => ApplyDpiSizes();
 
@@ -181,6 +186,7 @@ internal sealed class MainForm : Form
         _host.Library.DetailsChanged += (_, _) => PostToUi(_list.RefreshDetails);
         _host.Library.ScanStateChanged += (_, _) => PostToUi(UpdateStatus);
         _host.Renderers.Changed += (_, _) => PostToUi(ReloadRenderers);
+        _host.Settings.Changed += OnSettingsChanged;
         L.LanguageChanged += OnLanguageChanged;
 
         // Created now so that events can be marshalled while the window is still hidden in the tray.
@@ -247,6 +253,7 @@ internal sealed class MainForm : Form
         if (disposing)
         {
             L.LanguageChanged -= OnLanguageChanged;
+            _host.Settings.Changed -= OnSettingsChanged;
             _statusTimer.Dispose();
             _transportTimer.Dispose();
             _toolTip.Dispose();
@@ -276,10 +283,61 @@ internal sealed class MainForm : Form
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    /// <summary>Tool strip hosted controls are not auto-scaled, so their widths follow the DPI here.</summary>
+    /// <summary>
+    /// Resizes the text of the window to <paramref name="scale"/> percent of the default. Fonts are
+    /// scaled from the current ones, which WinForms has already adapted to the monitor DPI; the
+    /// list columns keep their proportions.
+    /// </summary>
+    private void ApplyFontScale(int scale)
+    {
+        var ratio = scale / (float)_fontScale;
+        _fontScale = scale;
+        if (ratio == 1f)
+        {
+            return;
+        }
+
+        SuspendLayout();
+        // The form font reaches the list and the labels; tool strips, the menu and the
+        // glyph buttons have fonts of their own.
+        foreach (var control in new Control[] { this, _toolbar, _settingsStrip, _status, _listMenu, _volumeDown, _volumeUp })
+        {
+            var font = control.Font;
+            control.Font = new Font(font.FontFamily, font.Size * ratio, font.Style, font.Unit);
+        }
+
+        // Search box, TV list and volume level follow the toolbar.
+        foreach (var host in _toolbar.Items.OfType<ToolStripControlHost>())
+        {
+            host.Font = _toolbar.Font;
+        }
+
+        foreach (ColumnHeader column in _list.Columns)
+        {
+            column.Width = (int)Math.Round(column.Width * ratio);
+        }
+
+        ResumeLayout(true);
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e) => PostToUi(() =>
+    {
+        var scale = Settings.AppSettings.NormalizeFontScale(_host.Settings.Read(s => s.FontScale));
+        if (scale != _fontScale)
+        {
+            ApplyFontScale(scale);
+            ApplyDpiSizes();
+            _list.FillLastColumn();
+        }
+    });
+
+    /// <summary><paramref name="logical"/> pixels at 96 DPI and 100% text, for the current DPI and text size.</summary>
+    private int Scaled(int logical) => LogicalToDeviceUnits(logical * _fontScale / 100);
+
+    /// <summary>Tool strip hosted controls are not auto-scaled, so their widths follow the DPI and text size here.</summary>
     private void ApplyDpiSizes()
     {
-        _searchBox.Width = LogicalToDeviceUnits(220);
+        _searchBox.Width = Scaled(220);
         // Wide enough for any level, so that the buttons do not move.
         _volumeLabel.MinimumSize = new Size(TextRenderer.MeasureText(VolumeText(100), _volumeLabel.Font).Width, 0);
         foreach (var button in new[] { _refreshButton, _playButton, _pauseButton, _stopButton, _muteButton, _settingsButton })
@@ -349,7 +407,7 @@ internal sealed class MainForm : Form
     /// </summary>
     private Bitmap GlyphImage(string glyph)
     {
-        var size = LogicalToDeviceUnits(16);
+        var size = Scaled(16);
         var bitmap = new Bitmap(size, size);
         using var graphics = Graphics.FromImage(bitmap);
         graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
@@ -433,7 +491,7 @@ internal sealed class MainForm : Form
             .DefaultIfEmpty(0)
             .Max();
         var dropDownButton = SystemInformation.GetVerticalScrollBarWidthForDpi(DeviceDpi);
-        _rendererCombo.Width = Math.Max(LogicalToDeviceUnits(120), widest + dropDownButton + LogicalToDeviceUnits(12));
+        _rendererCombo.Width = Math.Max(Scaled(120), widest + dropDownButton + LogicalToDeviceUnits(12));
     }
 
     private void OnLanguageChanged(object? sender, EventArgs e) => PostToUi(() =>
@@ -1096,7 +1154,7 @@ internal sealed class MainForm : Form
         var defaults = new[] { 460, 75, 80, 90, 95, 90, 260 };
         for (var i = 0; i < _list.Columns.Count; i++)
         {
-            _list.Columns[i].Width = widths != null && i < widths.Length && widths[i] > 20 ? widths[i] : LogicalToDeviceUnits(defaults[i]);
+            _list.Columns[i].Width = widths != null && i < widths.Length && widths[i] > 20 ? widths[i] : Scaled(defaults[i]);
         }
 
         if (Enum.IsDefined((VideoColumn)layout.SortColumn))
